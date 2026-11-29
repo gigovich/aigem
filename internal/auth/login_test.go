@@ -1,6 +1,10 @@
 package auth
 
-import "testing"
+import (
+	"net"
+	"strconv"
+	"testing"
+)
 
 func TestStateOK(t *testing.T) {
 	const want = "s3cret"
@@ -20,5 +24,22 @@ func TestStateOK(t *testing.T) {
 		if got := stateOK(c.res, want); got != c.ok {
 			t.Errorf("%s: stateOK=%v, want %v", c.name, got, c.ok)
 		}
+	}
+}
+
+func TestCallbackCloseFreesThePort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+	redirect := "http://localhost:" + port + "/cb"
+	for i := range 200 {
+		cs, err := startCallback(redirect, "state", false)
+		if err != nil {
+			t.Fatalf("start %d: %v", i, err)
+		}
+		cs.close()
 	}
 }

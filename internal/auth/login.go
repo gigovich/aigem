@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -224,6 +225,7 @@ type callbackResult struct {
 
 type callbackServer struct {
 	srv     *http.Server
+	serving sync.WaitGroup
 	results chan callbackResult
 }
 
@@ -298,7 +300,7 @@ func startCallback(redirect, expectState string, allowStdinPaste bool) (*callbac
 		IdleTimeout:       30 * time.Second,
 	}
 	for _, ln := range listeners {
-		go func(ln net.Listener) { _ = cs.srv.Serve(ln) }(ln)
+		cs.serving.Go(func() { _ = cs.srv.Serve(ln) })
 	}
 	// Reading os.Stdin would steal input from the Bubble Tea TUI, so the paste
 	// fallback is enabled only for the CLI login path.
@@ -352,6 +354,8 @@ func (cs *callbackServer) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = cs.srv.Shutdown(ctx)
+	// The port is free only once each Serve has returned, not when Shutdown does.
+	cs.serving.Wait()
 }
 
 // randState returns a cryptographically random CSRF state value; an entropy

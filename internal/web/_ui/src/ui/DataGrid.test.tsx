@@ -12,7 +12,7 @@ const rows: Row[] = [
 ]
 
 const columns: Column<Row>[] = [
-  { key: 'name', header: 'Model', width: 'minmax(160px,1.4fr)', cell: (r) => r.name },
+  { key: 'name', header: 'Model', width: 'minmax(160px, 1.4fr)', cell: (r) => r.name },
   { key: 'n', header: 'Context', width: '72px', cell: (r) => String(r.n), align: 'right' },
 ]
 
@@ -39,7 +39,7 @@ test('is a table to anything reading the page', () => {
 // header and the rows have to use the same one or nothing lines up.
 test('draws the header and the rows on one column template', () => {
   render(grid())
-  const template = 'minmax(160px,1.4fr) 72px'
+  const template = 'minmax(160px, 1.4fr) 72px'
   for (const row of screen.getAllByRole('row')) {
     expect(row.style.gridTemplateColumns).toBe(template)
   }

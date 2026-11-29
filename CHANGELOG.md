@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Built with Go 1.27.4 (GO-2026-6859 in `net/http`) and `github.com/gobwas/ws` v1.5.0
+  (GO-2026-6940).
+
+### Fixed
+
+- A ChatGPT sign-in that is cancelled right after it starts frees the callback port at once,
+  so the next sign-in no longer fails with "another sign-in is already in progress".
+
 ## [0.6.0] - 2026-11-05
 
 ### Changed
