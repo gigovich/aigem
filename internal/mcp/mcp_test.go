@@ -374,6 +374,15 @@ func TestRuntimeConfigsGateProjectLocalMCP(t *testing.T) {
 func projectServersFixture(t *testing.T) (string, string) {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	if err := os.MkdirAll(filepath.Join(cfgHome, "aigem"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	global := `{"mcpServers":{"g":{"command":"echo"}}}`
+	if err := os.WriteFile(filepath.Join(cfgHome, "aigem", "settings.json"), []byte(global), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -413,12 +422,15 @@ func TestApproveServer(t *testing.T) {
 		}
 	}
 	cfgs, warns := RuntimeConfigs(root, false)
-	if len(warns) != 0 || len(cfgs) != 2 || len(cfgs[1].cfg.AutoApprove) != 1 {
+	if len(warns) != 0 || len(cfgs) != 3 || len(cfgs[1].cfg.AutoApprove) != 1 {
 		t.Fatalf("cfgs=%+v warns=%v", cfgs, warns)
 	}
 	err := ApproveServer(root, "nope", "", "")
-	if err == nil || !strings.Contains(err.Error(), "no project MCP server named nope") {
+	if err == nil || err.Error() != "no project MCP server named nope" {
 		t.Fatalf("err = %v", err)
+	}
+	if err := ApproveServer(root, "g", "", ""); err == nil || err.Error() != "no project MCP server named g" {
+		t.Fatalf("global server err = %v", err)
 	}
 }
 
@@ -431,5 +443,8 @@ func TestApproveServerRefusesChangedFingerprint(t *testing.T) {
 	}
 	if err := ApproveServer(root, "a", servers[0].Fingerprint, ""); !errors.Is(err, projecttrust.ErrChanged) {
 		t.Fatalf("err = %v", err)
+	}
+	if after, _ := ProjectServers(root); len(after) != 1 || after[0].State != projecttrust.StatePending {
+		t.Fatalf("after = %+v", after)
 	}
 }

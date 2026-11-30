@@ -4,7 +4,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -253,17 +252,23 @@ func ProjectServers(cwd string) ([]ProjectServer, []error) {
 		}
 		ps := ProjectServer{Name: nc.name, Config: nc.cfg}
 		ps.Transport, _ = nc.cfg.Transport()
-		var err error
-		ps.Fingerprint, ps.State, err = evaluate(projectDir, transportCapability(nc.cfg), nc.name,
-			func() (string, error) { return mcpTransportFingerprint(nc.cfg) })
+		fp, err := mcpTransportFingerprint(nc.cfg)
+		if err == nil {
+			var status projecttrust.Status
+			status, err = projecttrust.Evaluate(projectDir, transportCapability(nc.cfg), nc.name, fp)
+			ps.Fingerprint, ps.State = fp, status.State
+		}
 		if err != nil {
 			warns = append(warns, fmt.Errorf("project-local MCP server %q: %w", nc.name, err))
 			continue
 		}
 		if len(nc.cfg.AutoApprove) > 0 {
-			ps.PolicyFingerprint, ps.PolicyState, err = evaluate(
-				projectDir, projecttrust.CapabilityMCPPolicy, nc.name,
-				func() (string, error) { return mcpPolicyFingerprint(nc.name, nc.cfg.AutoApprove) })
+			fp, err = mcpPolicyFingerprint(nc.name, nc.cfg.AutoApprove)
+			if err == nil {
+				var status projecttrust.Status
+				status, err = projecttrust.Evaluate(projectDir, projecttrust.CapabilityMCPPolicy, nc.name, fp)
+				ps.PolicyFingerprint, ps.PolicyState = fp, status.State
+			}
 			if err != nil {
 				warns = append(warns, fmt.Errorf("project-local MCP approval policy for %q: %w", nc.name, err))
 				continue
@@ -274,20 +279,9 @@ func ProjectServers(cwd string) ([]ProjectServer, []error) {
 	return out, warns
 }
 
-func evaluate(
-	dir string, capability projecttrust.Capability, target string, fingerprint func() (string, error),
-) (string, projecttrust.State, error) {
-	fp, err := fingerprint()
-	if err != nil {
-		return "", "", err
-	}
-	status, err := projecttrust.Evaluate(dir, capability, target, fp)
-	return fp, status.State, err
-}
-
 // ApproveServer approves a project-local server only if it still matches the shown fingerprints.
 func ApproveServer(cwd, name, fingerprint, policyFingerprint string) error {
-	servers, warns := ProjectServers(cwd)
+	servers, _ := ProjectServers(cwd)
 	for _, ps := range servers {
 		if ps.Name != name {
 			continue
@@ -304,5 +298,5 @@ func ApproveServer(cwd, name, fingerprint, policyFingerprint string) error {
 		}
 		return projecttrust.Approve(dir, projecttrust.CapabilityMCPPolicy, name, policyFingerprint, "web")
 	}
-	return errors.Join(append(warns, fmt.Errorf("no project MCP server named %s", name))...)
+	return fmt.Errorf("no project MCP server named %s", name)
 }

@@ -211,7 +211,7 @@ func (r *Runner) TrustProject() error {
 	if fingerprint == "" {
 		return fmt.Errorf("project has no hook configuration to approve")
 	}
-	if err := approveHooks(dir, fingerprint); err != nil {
+	if err := approveHooks(dir, fingerprint, "user"); err != nil {
 		return err
 	}
 	r.mu.Lock()

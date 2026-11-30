@@ -447,3 +447,20 @@ func TestApproveHooksRefusesChangedFingerprint(t *testing.T) {
 		t.Fatalf("state = %s", insp.State)
 	}
 }
+
+func TestApproveHooksIgnoresMalformedGlobalSettings(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	mustWrite(t, filepath.Join(cfgHome, "aigem", "settings.json"), "{not json")
+	dir, _ := inspectProject(t)
+	insp, err := Inspect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Approve(dir, insp.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if insp, _ = Inspect(dir); insp.State != projecttrust.StateAllowed {
+		t.Fatalf("state = %s", insp.State)
+	}
+}
