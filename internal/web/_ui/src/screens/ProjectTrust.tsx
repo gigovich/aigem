@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { navigate } from '@/lib/route'
-import type { HookTrust, MCPTrust, PathGrant, ProjectTrust as Trust, TrustApproval } from '@/lib/wire'
+import type { HookTrust, MCPTrust, TrustApproval } from '@/lib/wire'
 import { explain, flash } from '@/state/app'
 import { Modal } from '@/ui/Modal'
 import { Section } from './Section'
@@ -18,7 +18,7 @@ const word = (state: string) => STATES[state] ?? state
 const pairs = (m: Record<string, string>) => Object.entries(m).map(([k, v]) => `${k}=${v}`)
 
 function hookLines(h: HookTrust): string[] {
-  return Object.entries(h.hooks).flatMap(([event, matchers]) =>
+  const lines = Object.entries(h.hooks).flatMap(([event, matchers]) =>
     matchers.flatMap((m) =>
       m.hooks.map((d) =>
         [
@@ -32,6 +32,7 @@ function hookLines(h: HookTrust): string[] {
       ),
     ),
   )
+  return h.disabled ? ['disableAllHooks: true', ...lines] : lines
 }
 
 function mcpLines(s: MCPTrust): string[] {
@@ -45,39 +46,45 @@ function mcpLines(s: MCPTrust): string[] {
 }
 
 function Definition({ lines }: { lines: string[] }) {
-  return <pre className="m-0 overflow-auto rounded-md bg-surface-2 p-2 font-mono text-[0.75rem]">{lines.join('\n')}</pre>
+  return (
+    <pre className="m-0 overflow-auto rounded-md bg-surface-2 p-2 font-mono text-[0.75rem]">{lines.join('\n')}</pre>
+  )
 }
 
-type Pending = { title: string; lines: string[]; run: () => Promise<{ openRuns: number }> }
-
-export function TrustSection({ id }: { id: string }) {
-  const [trust, setTrust] = useState<Trust>()
-  const [pending, setPending] = useState<Pending>()
-
+function useLoaded<T>(fetch: (id: string, signal: AbortSignal) => Promise<T>, id: string) {
+  const [data, setData] = useState<T>()
   const load = useCallback(
     (signal?: AbortSignal) =>
-      api
-        .projectTrust(id, signal)
-        .then(setTrust)
+      fetch(id, signal as AbortSignal)
+        .then(setData)
         .catch((err) => {
           if (!signal?.aborted) flash(explain(err))
         }),
-    [id],
+    [fetch, id],
   )
   useEffect(() => {
     const abort = new AbortController()
     void load(abort.signal)
     return () => abort.abort()
   }, [load])
+  return [data, load] as const
+}
+
+type Pending = { title: string; lines: string[]; run: () => Promise<{ openRuns: number }> }
+
+export function TrustSection({ id }: { id: string }) {
+  const [trust, load] = useLoaded(api.projectTrust, id)
+  const [pending, setPending] = useState<Pending>()
 
   const approve = async () => {
     const run = pending?.run
     setPending(undefined)
     try {
       const { openRuns } = await run!()
+      const keeps = openRuns === 1 ? 'run keeps' : 'runs keep'
       flash(
         openRuns > 0
-          ? `takes effect for new runs; ${openRuns} open ${openRuns === 1 ? 'run keeps' : 'runs keep'} the old setup until they close`
+          ? `takes effect for new runs; ${openRuns} open ${keeps} the old setup until they close`
           : 'active now',
       )
     } catch (err) {
@@ -162,24 +169,9 @@ function Item(p: {
 }
 
 export function PathGrantsSection({ id }: { id: string }) {
-  const [grants, setGrants] = useState<PathGrant[]>([])
+  const [loaded, load] = useLoaded(api.pathGrants, id)
+  const grants = loaded ?? []
   const [asking, setAsking] = useState(false)
-
-  const load = useCallback(
-    (signal?: AbortSignal) =>
-      api
-        .pathGrants(id, signal)
-        .then(setGrants)
-        .catch((err) => {
-          if (!signal?.aborted) flash(explain(err))
-        }),
-    [id],
-  )
-  useEffect(() => {
-    const abort = new AbortController()
-    void load(abort.signal)
-    return () => abort.abort()
-  }, [load])
 
   const forget = async (req: Parameters<typeof api.forgetPathGrants>[1]) => {
     setAsking(false)

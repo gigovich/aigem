@@ -41,7 +41,7 @@ test('a project.updated frame re-reads the list', async () => {
   const reads = () => h.paths.filter((p) => p === '/api/projects').length
   const before = reads()
   h.publish('project.updated', 2, WORK)
-  await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  await waitFor(() => expect(reads()).toBe(before + 1))
 })
 
 // A project.updated frame can arrive after the chosen project was removed
@@ -418,7 +418,12 @@ test('removing the last project leaves the settings and offers the first-project
 
 const HOOK = { type: 'command', command: 'make lint', args: [], shell: 'sh', timeout: 30 }
 const trustBody = (state = 'pending') => ({
-  hooks: { hooks: { PreToolUse: [{ matcher: 'bash', hooks: [HOOK] }] }, disabled: false, fingerprint: 'fp1', state },
+  hooks: {
+    hooks: { PreToolUse: [{ matcher: 'bash', hooks: [HOOK] }] },
+    disabled: false,
+    fingerprint: 'fp1',
+    state,
+  },
   mcp: [
     {
       name: 'my srv',
@@ -488,9 +493,8 @@ test('approves an MCP server with its policy', async () => {
   expect(await screen.findByText(/srv\.js/)).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Approve my srv' }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
-  await waitFor(() =>
-    expect(h.sent.find((s) => s.path.endsWith('/trust/mcp/my%20srv'))?.body).toBe('{"fingerprint":"t1","policy":"p1"}'),
-  )
+  const body = () => h.sent.find((s) => s.path.endsWith('/trust/mcp/my%20srv'))?.body
+  await waitFor(() => expect(body()).toBe('{"fingerprint":"t1","policy":"p1"}'))
 })
 
 test('changed definitions are reported and trust is re-read', async () => {
@@ -500,12 +504,12 @@ test('changed definitions are reported and trust is re-read', async () => {
     path: '/settings/PRJ-1',
     routes: {
       '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
-      'POST /api/projects/PRJ-1/trust/hooks': () => new Response('definitions changed', { status: 400 }),
+      'POST /api/projects/PRJ-1/trust/hooks': () => new Response('the definitions changed since they were shown; reload the page', { status: 400 }),
     },
   })
   await user.click(await screen.findByRole('button', { name: 'Approve hooks' }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
-  expect(await screen.findAllByText('definitions changed')).not.toHaveLength(0)
+  expect(await screen.findAllByText('the definitions changed since they were shown; reload the page')).not.toHaveLength(0)
   await waitFor(() => expect(h.paths.filter((p) => p === '/api/projects/PRJ-1/trust').length).toBe(2))
 })
 
@@ -558,4 +562,15 @@ test('forgets one grant and all grants', async () => {
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Forget all' }))
   await waitFor(() => expect(h.sent.filter((s) => s.method === 'DELETE')[1]?.body).toBe('{"all":true}'))
   await waitFor(() => expect(reads()).toBeGreaterThan(before))
+})
+
+test('shows when all hooks are disabled', async () => {
+  const body = trustBody()
+  body.hooks.disabled = true
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { '/api/projects/PRJ-1/trust': jsonResponse(body) },
+  })
+  expect(await screen.findByText(/disableAllHooks: true/)).toBeInTheDocument()
 })
