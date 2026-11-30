@@ -96,6 +96,8 @@ export type MCPTrust = {
   env: Record<string, string>
   url: string
   headers: Record<string, string>
+  oauth: boolean
+  disabled: boolean
   autoApprove: string[]
   fingerprint: string
   state: string

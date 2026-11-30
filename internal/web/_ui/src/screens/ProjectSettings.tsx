@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '@/lib/api'
 import { replace } from '@/lib/route'
-import { explain, flash, reloadProjects, useApp } from '@/state/app'
+import { explain, flash, refresh, reloadProjects, useApp } from '@/state/app'
 import { EmptyState } from '@/ui/EmptyState'
 import { Modal } from '@/ui/Modal'
 import { PathGrantsSection, TrustSection } from './ProjectTrust'
@@ -43,7 +43,7 @@ function General({ id, name }: { id: string; name: string }) {
   const save = async () => {
     try {
       await api.updateProject(id, { name: trimmed })
-      await reloadProjects()
+      await refresh.projects()
       flash('Saved')
     } catch (err) {
       flash(explain(err))

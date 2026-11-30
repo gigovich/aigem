@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { navigate } from '@/lib/route'
 import type { HookTrust, MCPTrust, TrustApproval } from '@/lib/wire'
-import { explain, flash } from '@/state/app'
+import { explain, flash, selectProject } from '@/state/app'
 import { Modal } from '@/ui/Modal'
 import { Section } from './Section'
 import { BUTTON } from './Task'
@@ -16,6 +16,7 @@ const STATES: Record<string, string> = {
 const word = (state: string) => STATES[state] ?? state
 
 const pairs = (m: Record<string, string>) => Object.entries(m).map(([k, v]) => `${k}=${v}`)
+const argv = (command: string, args?: string[]) => JSON.stringify([command, ...(args ?? [])])
 
 function hookLines(h: HookTrust): string[] {
   const lines = Object.entries(h.hooks).flatMap(([event, matchers]) =>
@@ -23,7 +24,8 @@ function hookLines(h: HookTrust): string[] {
       m.hooks.map((d) =>
         [
           `${event} [${m.matcher || '*'}]`,
-          [d.command, ...(d.args ?? [])].join(' '),
+          `type=${d.type}`,
+          argv(d.command, d.args),
           d.shell && `shell=${d.shell}`,
           d.timeout && `timeout=${d.timeout}`,
         ]
@@ -36,11 +38,12 @@ function hookLines(h: HookTrust): string[] {
 }
 
 function mcpLines(s: MCPTrust): string[] {
-  const target = s.url || [s.command, ...(s.args ?? [])].join(' ')
   return [
-    `${s.transport}  ${target}`,
+    `${s.transport}  ${s.url || argv(s.command, s.args)}`,
     ...pairs(s.env ?? {}).map((l) => `env ${l}`),
     ...pairs(s.headers ?? {}).map((l) => `header ${l}`),
+    ...(s.oauth ? ['oauth: true'] : []),
+    ...(s.disabled ? ['disabled: true'] : []),
     ...(s.autoApprove?.length ? [`autoApprove ${s.autoApprove.join(', ')}`] : []),
   ]
 }
@@ -51,16 +54,16 @@ function Definition({ lines }: { lines: string[] }) {
   )
 }
 
-function useLoaded<T>(fetch: (id: string, signal: AbortSignal) => Promise<T>, id: string) {
+function useLoaded<T>(get: (id: string, signal?: AbortSignal) => Promise<T>, id: string) {
   const [data, setData] = useState<T>()
   const load = useCallback(
     (signal?: AbortSignal) =>
-      fetch(id, signal as AbortSignal)
+      get(id, signal)
         .then(setData)
         .catch((err) => {
           if (!signal?.aborted) flash(explain(err))
         }),
-    [fetch, id],
+    [get, id],
   )
   useEffect(() => {
     const abort = new AbortController()
@@ -76,11 +79,10 @@ export function TrustSection({ id }: { id: string }) {
   const [trust, load] = useLoaded(api.projectTrust, id)
   const [pending, setPending] = useState<Pending>()
 
-  const approve = async () => {
-    const run = pending?.run
+  const approve = async (run: Pending['run']) => {
     setPending(undefined)
     try {
-      const { openRuns } = await run!()
+      const { openRuns } = await run()
       const keeps = openRuns === 1 ? 'run keeps' : 'runs keep'
       flash(
         openRuns > 0
@@ -101,7 +103,14 @@ export function TrustSection({ id }: { id: string }) {
     <Section title="Trust">
       <p className="m-0 text-[0.78125rem] text-fg-subtle">Hooks and MCP servers approved for this project.</p>
       <div>
-        <button type="button" onClick={() => navigate({ screen: 'skills' })} className={BUTTON}>
+        <button
+          type="button"
+          onClick={() => {
+            selectProject(id)
+            navigate({ screen: 'skills' })
+          }}
+          className={BUTTON}
+        >
           Approve skills on the Skills screen
         </button>
       </div>
@@ -121,9 +130,9 @@ export function TrustSection({ id }: { id: string }) {
         <Item
           key={s.name}
           title={`MCP ${s.name}`}
-          state={s.state === 'allowed' ? s.policyState : s.state}
+          state={s.state === 'allowed' && s.policyFingerprint ? s.policyState : s.state}
           lines={mcpLines(s)}
-          approvable={s.state !== 'allowed' || s.policyState !== 'allowed'}
+          approvable={s.state !== 'allowed' || (!!s.policyFingerprint && s.policyState !== 'allowed')}
           label={`Approve ${s.name}`}
           onApprove={() => {
             const req: TrustApproval = { fingerprint: s.fingerprint, policy: s.policyFingerprint }
@@ -135,7 +144,7 @@ export function TrustSection({ id }: { id: string }) {
         <Modal
           title={pending.title}
           onClose={() => setPending(undefined)}
-          confirm={{ label: 'Approve', onClick: () => void approve() }}
+          confirm={{ label: 'Approve', onClick: () => void approve(pending.run) }}
         >
           <Definition lines={pending.lines} />
         </Modal>

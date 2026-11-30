@@ -130,7 +130,8 @@ func (b *webBackend) ProjectTrust(_ context.Context, id string) (web.ProjectTrus
 		c := s.Config
 		out.MCP = append(out.MCP, web.MCPTrust{
 			Name: s.Name, Transport: s.Transport, Command: c.Command, Args: c.Args, Env: c.Env, URL: c.URL,
-			Headers: c.Headers, AutoApprove: c.AutoApprove, Fingerprint: s.Fingerprint, State: string(s.State),
+			Headers: c.Headers, OAuth: c.OAuth, Disabled: c.Disabled, AutoApprove: c.AutoApprove,
+			Fingerprint: s.Fingerprint, State: string(s.State),
 			PolicyFingerprint: s.PolicyFingerprint, PolicyState: string(s.PolicyState),
 		})
 	}

@@ -70,6 +70,8 @@ type MCPTrust struct {
 	Env               map[string]string `json:"env"`
 	URL               string            `json:"url"`
 	Headers           map[string]string `json:"headers"`
+	OAuth             bool              `json:"oauth"`
+	Disabled          bool              `json:"disabled"`
 	AutoApprove       []string          `json:"autoApprove"`
 	Fingerprint       string            `json:"fingerprint"`
 	State             string            `json:"state"`

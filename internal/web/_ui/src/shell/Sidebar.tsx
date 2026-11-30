@@ -121,9 +121,8 @@ export function Sidebar({ route, onNewProject }: Props) {
                       selectProject(p.id)
                       setNav(false)
                     }}
-                    className={`flex h-6.5 min-w-0 flex-1 items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
-                      active ? 'bg-s0 font-medium text-fg' : 'text-fg-muted'
-                    }`}
+                    className={`flex h-6.5 min-w-0 flex-1 items-center gap-2 rounded-[0.3125rem] px-2 text-left
+                      hover:bg-s0 ${active ? 'bg-s0 font-medium text-fg' : 'text-fg-muted'}`}
                   >
                     <span aria-hidden="true" className="w-3.25 text-center text-[0.75rem] text-fg-subtle">
                       ▪
@@ -148,7 +147,8 @@ export function Sidebar({ route, onNewProject }: Props) {
                       navigate({ screen: 'settings', id: p.id })
                       setNav(false)
                     }}
-                    className="h-6.5 w-6 flex-none rounded-[0.3125rem] text-[0.75rem] text-fg-subtle hover:bg-s0 hover:text-fg"
+                    className={`h-6.5 w-6 flex-none rounded-[0.3125rem] text-[0.75rem] text-fg-subtle
+                      hover:bg-s0 hover:text-fg`}
                   >
                     ⚙
                   </button>

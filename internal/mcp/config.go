@@ -201,11 +201,10 @@ func transportCapability(cfg ServerConfig) projecttrust.Capability {
 }
 
 func migrateLegacy(projectDir string, cfgs []namedConfig) []error {
-	targets := map[projecttrust.Capability][]projecttrust.CurrentTarget{
-		projecttrust.CapabilityMCPStdio:  nil,
-		projecttrust.CapabilityMCPHTTP:   nil,
-		projecttrust.CapabilityMCPPolicy: nil,
+	capabilities := []projecttrust.Capability{
+		projecttrust.CapabilityMCPStdio, projecttrust.CapabilityMCPHTTP, projecttrust.CapabilityMCPPolicy,
 	}
+	targets := map[projecttrust.Capability][]projecttrust.CurrentTarget{}
 	for _, nc := range cfgs {
 		if !nc.projectLocal {
 			continue
@@ -222,8 +221,8 @@ func migrateLegacy(projectDir string, cfgs []namedConfig) []error {
 		}
 	}
 	var warns []error
-	for capability, current := range targets {
-		if err := projecttrust.MigrateLegacy(projectDir, capability, current); err != nil {
+	for _, capability := range capabilities {
+		if err := projecttrust.MigrateLegacy(projectDir, capability, targets[capability]); err != nil {
 			warns = append(warns, fmt.Errorf("migrate legacy %s trust: %w", capability, err))
 		}
 	}
@@ -271,8 +270,9 @@ func ProjectServers(cwd string) ([]ProjectServer, []error) {
 				ps.PolicyFingerprint, ps.PolicyState = fp, status.State
 			}
 			if err != nil {
+				// Runs start the server with autoApprove stripped, so the page shows it the same way.
 				warns = append(warns, fmt.Errorf("project-local MCP approval policy for %q: %w", nc.name, err))
-				continue
+				ps.Config.AutoApprove, ps.PolicyFingerprint, ps.PolicyState = nil, "", ""
 			}
 		}
 		out = append(out, ps)

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { Project } from '@/lib/wire'
+import type { HookDef, MCPTrust, Project } from '@/lib/wire'
 import { navigate } from '@/lib/route'
 import { HOME_PROJECT, META, mountApp, RUN } from '@/test/harness'
 
@@ -416,10 +416,10 @@ test('removing the last project leaves the settings and offers the first-project
   expect(window.location.pathname).not.toMatch(/^\/settings/)
 })
 
-const HOOK = { type: 'command', command: 'make lint', args: [], shell: 'sh', timeout: 30 }
-const trustBody = (state = 'pending') => ({
+const HOOK: HookDef = { type: 'command', command: 'make lint', args: [], shell: 'sh', timeout: 30 }
+const trustBody = (state = 'pending', srv: Partial<MCPTrust> = {}, hook = HOOK) => ({
   hooks: {
-    hooks: { PreToolUse: [{ matcher: 'bash', hooks: [HOOK] }] },
+    hooks: { PreToolUse: [{ matcher: 'bash', hooks: [hook] }] },
     disabled: false,
     fingerprint: 'fp1',
     state,
@@ -433,11 +433,14 @@ const trustBody = (state = 'pending') => ({
       env: { KEY: 'v' },
       url: '',
       headers: {},
+      oauth: false,
+      disabled: false,
       autoApprove: ['read'],
       fingerprint: 't1',
       state: 'pending',
       policyFingerprint: 'p1',
       policyState: 'pending',
+      ...srv,
     },
   ],
 })
@@ -499,17 +502,18 @@ test('approves an MCP server with its policy', async () => {
 
 test('changed definitions are reported and trust is re-read', async () => {
   const user = userEvent.setup()
+  const changed = 'the definitions changed since they were shown; reload the page'
   const h = await mountApp({
     projects: PROJECTS,
     path: '/settings/PRJ-1',
     routes: {
       '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
-      'POST /api/projects/PRJ-1/trust/hooks': () => new Response('the definitions changed since they were shown; reload the page', { status: 400 }),
+      'POST /api/projects/PRJ-1/trust/hooks': () => new Response(changed, { status: 400 }),
     },
   })
   await user.click(await screen.findByRole('button', { name: 'Approve hooks' }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
-  expect(await screen.findAllByText('the definitions changed since they were shown; reload the page')).not.toHaveLength(0)
+  expect(await screen.findAllByText(changed)).not.toHaveLength(0)
   await waitFor(() => expect(h.paths.filter((p) => p === '/api/projects/PRJ-1/trust').length).toBe(2))
 })
 
@@ -523,22 +527,54 @@ test('approved hooks have no approve button', async () => {
   expect(screen.queryByRole('button', { name: 'Approve hooks' })).not.toBeInTheDocument()
 })
 
-test('the trust section links to the skills screen', async () => {
+test('the trust section links to the skills screen of its own project', async () => {
   const user = userEvent.setup()
-  await mountApp({
+  const h = await mountApp({
     projects: PROJECTS,
     path: '/settings/PRJ-1',
     routes: { '/api/projects/PRJ-1/trust': jsonResponse({ mcp: [] }) },
   })
-  await user.click(await screen.findByRole('button', { name: 'Approve skills on the Skills screen' }))
+  const link = await screen.findByRole('button', { name: 'Approve skills on the Skills screen' })
+  expect(h.paths).not.toContain('/api/skills?project=PRJ-1')
+  await user.click(link)
   expect(window.location.pathname).toBe('/skills')
+  await waitFor(() => expect(h.paths).toContain('/api/skills?project=PRJ-1'))
+})
+
+test('an approved MCP server without a policy says approved and offers no approval', async () => {
+  const body = trustBody('pending', { autoApprove: [], state: 'allowed', policyFingerprint: '', policyState: '' })
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { '/api/projects/PRJ-1/trust': jsonResponse(body) },
+  })
+  const title = await screen.findByText('MCP my srv')
+  expect(within(title.parentElement as HTMLElement).getByText('approved')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Approve my srv' })).not.toBeInTheDocument()
+})
+
+test('every approved field is shown, with argument boundaries', async () => {
+  const body = trustBody(
+    'pending',
+    { args: ['a b'], oauth: true, disabled: true },
+    { ...HOOK, command: 'node', args: ['a b'] },
+  )
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { '/api/projects/PRJ-1/trust': jsonResponse(body) },
+  })
+  expect(await screen.findByText(/PreToolUse \[bash\] type=command \["node","a b"\]/)).toBeInTheDocument()
+  const mcp = screen.getByText(/stdio \["node","a b"\]/)
+  expect(mcp).toHaveTextContent('oauth: true')
+  expect(mcp).toHaveTextContent('disabled: true')
 })
 
 test('forgets one grant and all grants', async () => {
   const user = userEvent.setup()
   const grants = [
-    { root: '/r', dir: '/data/a', grantedAt: '2026-01-01T00:00:00Z' },
-    { root: '/r', dir: '/data/b', grantedAt: '2026-01-02T00:00:00Z' },
+    { root: '.aigem/worktrees/T-1', dir: '/data/a', grantedAt: '2026-01-01T00:00:00Z' },
+    { root: '.', dir: '/data/b', grantedAt: '2026-01-02T00:00:00Z' },
   ]
   const h = await mountApp({
     projects: PROJECTS,
@@ -554,7 +590,7 @@ test('forgets one grant and all grants', async () => {
   let before = reads()
   await user.click(screen.getByRole('button', { name: 'Forget /data/a' }))
   await waitFor(() =>
-    expect(h.sent.find((s) => s.method === 'DELETE')?.body).toBe('{"root":"/r","dir":"/data/a"}'),
+    expect(h.sent.find((s) => s.method === 'DELETE')?.body).toBe('{"root":".aigem/worktrees/T-1","dir":"/data/a"}'),
   )
   await waitFor(() => expect(reads()).toBeGreaterThan(before))
   before = reads()

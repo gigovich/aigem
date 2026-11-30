@@ -505,3 +505,60 @@ func TestForgetPathGrantOutsideProject(t *testing.T) {
 		t.Errorf("forget = %d, %v; want 1", n, err)
 	}
 }
+
+func TestApproveMCPReloads(t *testing.T) {
+	b, id, dir := settingsBackend(t)
+	mcpJSON := `{"mcpServers":{"api":{"url":"http://127.0.0.1:1/mcp","oauth":true,"disabled":true,` +
+		`"autoApprove":["read"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(mcpJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, release, err := b.projects.Retain(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	tr, err := b.ProjectTrust(ctx, id)
+	if err != nil || len(tr.MCP) != 1 {
+		t.Fatalf("trust = %+v, %v; want one MCP server", tr, err)
+	}
+	s := tr.MCP[0]
+	if s.State != "pending" || s.PolicyState != "pending" || !s.OAuth || !s.Disabled || s.Transport != "http" {
+		t.Fatalf("server = %+v, want a pending http server with oauth and disabled", s)
+	}
+	res, err := b.ApproveMCP(ctx, id, "api", web.TrustApproval{Fingerprint: s.Fingerprint, Policy: s.PolicyFingerprint})
+	if err != nil || res.OpenRuns != 1 {
+		t.Fatalf("approve = %+v, %v; want one open run", res, err)
+	}
+	if tr, err = b.ProjectTrust(ctx, id); err != nil || tr.MCP[0].State != "allowed" ||
+		tr.MCP[0].PolicyState != "allowed" {
+		t.Errorf("after approval = %+v, %v; want the server and its policy allowed", tr, err)
+	}
+	if kinds := activityKinds(t, b); !contains(kinds, "project.trusted:Approved MCP server api for app") {
+		t.Errorf("activity = %v, want the approval", kinds)
+	}
+}
+
+func TestForgetPathGrantFromAWorktree(t *testing.T) {
+	b, id, dir := settingsBackend(t)
+	worktree := filepath.Join(dir, ".aigem", "worktrees", "T-1")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := pathgrant.Add(worktree, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	grants, err := b.PathGrants(ctx, id)
+	if err != nil || len(grants) != 1 || grants[0].Root != ".aigem/worktrees/T-1" {
+		t.Fatalf("grants = %+v, %v; want one grant rooted at the worktree", grants, err)
+	}
+	n, err := b.ForgetPathGrants(ctx, id, web.ForgetPaths{Root: grants[0].Root, Dir: grants[0].Dir})
+	if err != nil || n != 1 {
+		t.Fatalf("forget = %d, %v; want 1", n, err)
+	}
+	if grants, err = b.PathGrants(ctx, id); err != nil || len(grants) != 0 {
+		t.Errorf("grants after forget = %+v, %v; want none", grants, err)
+	}
+}
