@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
 ### Added
 
 - `aigem web --oidc-issuer`, `--oidc-client-id` and `--oidc-allow` accept a verified OIDC ID
@@ -14,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token, and `--sign-out-url` gives the page a sign-out address. See "Behind an OIDC proxy"
   in `docs/web.md`. An account the proxy lets in but `--oidc-allow` refuses sees a Sign out
   link instead of a dead end.
+
+### Changed
+
+- The managed browser runs on chromedp v0.24.
 
 ### Security
 
@@ -601,7 +607,8 @@ First public release.
   infrastructure: the Helm chart, the Gitea CI workflow, and internal design and
   evaluation documents.
 
-[Unreleased]: https://github.com/gigovich/aigem/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gigovich/aigem/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gigovich/aigem/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gigovich/aigem/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gigovich/aigem/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gigovich/aigem/compare/v0.3.0...v0.4.0
