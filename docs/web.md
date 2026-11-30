@@ -412,6 +412,26 @@ is refused with 409 while the project has an open run, and it never removes
 anything from disk - the directory, and in later phases its tickets and
 worktrees, stay where they are.
 
+## Project settings
+
+The gear on a sidebar row opens `/settings/{id}`, one page per project. It renames the
+project, sets its ticket dispatch controls, and removes it.
+
+The Trust section shows every hook and MCP server definition in full, so a person approves
+what will really run: a hook's event, matcher, command, args, shell and timeout; an MCP
+server's transport, command and args or URL, env, headers and autoApprove list. A state is
+shown as "approved", "waiting for approval", "changed since approval" or "denied". Approve
+opens a confirmation that repeats the definitions, and sends the fingerprint the page read,
+so a definition that changed in between is refused with 400 and the page reads trust again.
+`GET /api/projects/{id}/trust` returns the definitions, `POST /api/projects/{id}/trust/hooks`
+and `POST /api/projects/{id}/trust/mcp/{name}` approve them, each answering
+`{"openRuns": n}`: an approval takes effect for new runs, and the `n` open runs keep the old
+setup until they close. Skill approval stays on the Skills screen, which the section links to.
+
+The Path grants section lists the directories outside the project that runs may use.
+`GET /api/projects/{id}/paths` lists them, and `DELETE` on it with `{"root", "dir"}` forgets
+one, or with `{"all": true}` forgets all of them.
+
 ## Tickets
 
 A ticket is a unit of work in one project, kept in

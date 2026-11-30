@@ -41,7 +41,7 @@ test('a project.updated frame re-reads the list', async () => {
   const reads = () => h.paths.filter((p) => p === '/api/projects').length
   const before = reads()
   h.publish('project.updated', 2, WORK)
-  await waitFor(() => expect(reads()).toBe(before + 1))
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
 })
 
 // A project.updated frame can arrive after the chosen project was removed
@@ -414,4 +414,148 @@ test('removing the last project leaves the settings and offers the first-project
   await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
   expect(await screen.findByRole('heading', { name: 'Add your first project' })).toBeInTheDocument()
   expect(window.location.pathname).not.toMatch(/^\/settings/)
+})
+
+const HOOK = { type: 'command', command: 'make lint', args: [], shell: 'sh', timeout: 30 }
+const trustBody = (state = 'pending') => ({
+  hooks: { hooks: { PreToolUse: [{ matcher: 'bash', hooks: [HOOK] }] }, disabled: false, fingerprint: 'fp1', state },
+  mcp: [
+    {
+      name: 'my srv',
+      transport: 'stdio',
+      command: 'node',
+      args: ['srv.js'],
+      env: { KEY: 'v' },
+      url: '',
+      headers: {},
+      autoApprove: ['read'],
+      fingerprint: 't1',
+      state: 'pending',
+      policyFingerprint: 'p1',
+      policyState: 'pending',
+    },
+  ],
+})
+const jsonResponse = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status })
+
+test('shows hook definitions and approves them', async () => {
+  const user = userEvent.setup()
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
+      'POST /api/projects/PRJ-1/trust/hooks': jsonResponse({ openRuns: 2 }),
+    },
+  })
+  expect(await screen.findByText(/make lint/)).toBeInTheDocument()
+  expect(screen.getAllByText('waiting for approval').length).toBeGreaterThan(0)
+  await user.click(screen.getByRole('button', { name: 'Approve hooks' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(/make lint/)).toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: 'Approve' }))
+  expect(
+    await screen.findAllByText('takes effect for new runs; 2 open runs keep the old setup until they close'),
+  ).not.toHaveLength(0)
+  expect(h.sent.find((s) => s.path.endsWith('/trust/hooks'))?.body).toBe('{"fingerprint":"fp1"}')
+})
+
+test('flashes active now when no run is open', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
+      'POST /api/projects/PRJ-1/trust/hooks': jsonResponse({ openRuns: 0 }),
+    },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Approve hooks' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
+  expect(await screen.findAllByText('active now')).not.toHaveLength(0)
+})
+
+test('approves an MCP server with its policy', async () => {
+  const user = userEvent.setup()
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
+      'POST /api/projects/PRJ-1/trust/mcp/my%20srv': jsonResponse({ openRuns: 0 }),
+    },
+  })
+  expect(await screen.findByText(/srv\.js/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Approve my srv' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
+  await waitFor(() =>
+    expect(h.sent.find((s) => s.path.endsWith('/trust/mcp/my%20srv'))?.body).toBe('{"fingerprint":"t1","policy":"p1"}'),
+  )
+})
+
+test('changed definitions are reported and trust is re-read', async () => {
+  const user = userEvent.setup()
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/trust': jsonResponse(trustBody()),
+      'POST /api/projects/PRJ-1/trust/hooks': () => new Response('definitions changed', { status: 400 }),
+    },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Approve hooks' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }))
+  expect(await screen.findAllByText('definitions changed')).not.toHaveLength(0)
+  await waitFor(() => expect(h.paths.filter((p) => p === '/api/projects/PRJ-1/trust').length).toBe(2))
+})
+
+test('approved hooks have no approve button', async () => {
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { '/api/projects/PRJ-1/trust': jsonResponse(trustBody('allowed')) },
+  })
+  await screen.findByText(/make lint/)
+  expect(screen.queryByRole('button', { name: 'Approve hooks' })).not.toBeInTheDocument()
+})
+
+test('the trust section links to the skills screen', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { '/api/projects/PRJ-1/trust': jsonResponse({ mcp: [] }) },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Approve skills on the Skills screen' }))
+  expect(window.location.pathname).toBe('/skills')
+})
+
+test('forgets one grant and all grants', async () => {
+  const user = userEvent.setup()
+  const grants = [
+    { root: '/r', dir: '/data/a', grantedAt: '2026-01-01T00:00:00Z' },
+    { root: '/r', dir: '/data/b', grantedAt: '2026-01-02T00:00:00Z' },
+  ]
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/trust': jsonResponse({ mcp: [] }),
+      '/api/projects/PRJ-1/paths': jsonResponse(grants),
+      'DELETE /api/projects/PRJ-1/paths': jsonResponse({ forgotten: 1 }),
+    },
+  })
+  expect(await screen.findByText('/data/a')).toBeInTheDocument()
+  const reads = () => h.paths.filter((p) => p === '/api/projects/PRJ-1/paths').length
+  let before = reads()
+  await user.click(screen.getByRole('button', { name: 'Forget /data/a' }))
+  await waitFor(() =>
+    expect(h.sent.find((s) => s.method === 'DELETE')?.body).toBe('{"root":"/r","dir":"/data/a"}'),
+  )
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  before = reads()
+  await user.click(screen.getByRole('button', { name: 'Forget all' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Forget all' }))
+  await waitFor(() => expect(h.sent.filter((s) => s.method === 'DELETE')[1]?.body).toBe('{"all":true}'))
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
 })

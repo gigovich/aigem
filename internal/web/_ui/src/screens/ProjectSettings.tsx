@@ -4,6 +4,8 @@ import { replace } from '@/lib/route'
 import { explain, flash, reloadProjects, useApp } from '@/state/app'
 import { EmptyState } from '@/ui/EmptyState'
 import { Modal } from '@/ui/Modal'
+import { PathGrantsSection, TrustSection } from './ProjectTrust'
+import { Section } from './Section'
 import { BUTTON } from './Task'
 import { DispatchControls, INPUT } from './Tickets'
 
@@ -27,23 +29,10 @@ export function ProjectSettings({ id = '' }: { id?: string }) {
           <DispatchControls id={id} />
         </div>
       </Section>
-      <Section title="Trust">
-        <p className="m-0 text-[0.78125rem] text-fg-subtle">Hooks and MCP servers approved for this project.</p>
-      </Section>
-      <Section title="Path grants">
-        <p className="m-0 text-[0.78125rem] text-fg-subtle">Directories outside the project that runs may use.</p>
-      </Section>
+      <TrustSection id={id} />
+      <PathGrantsSection id={id} />
       <DangerZone id={id} name={project.name} />
     </div>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2">
-      <h2 className="m-0 text-[0.8125rem] font-semibold">{title}</h2>
-      {children}
-    </section>
   )
 }
 
