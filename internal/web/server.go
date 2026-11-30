@@ -9,6 +9,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,8 @@ type Config struct {
 	// Backend is what the API is served out of. Everything under /api that is
 	// not the sign-in exchange goes to it. It is required: see ErrNoBackend.
 	Backend Backend
+	// OIDC, when set, replaces the token and the cookie with a verified Bearer ID token.
+	OIDC *OIDCConfig
 }
 
 // Server is a running daemon.
@@ -69,6 +72,7 @@ type Server struct {
 	mux  *http.ServeMux
 	http *http.Server
 
+	oidc     *oidcGate
 	failures *limiter
 	sockets  sockets
 	// hub carries state deltas to the connected pages and owns the daemon's
@@ -112,6 +116,16 @@ func New(cfg Config) (*Server, error) {
 	if err := CheckBind(addr, cfg.Origins); err != nil {
 		return nil, err
 	}
+	var gate *oidcGate
+	if cfg.OIDC != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		g, err := newOIDC(ctx, *cfg.OIDC)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		gate = g
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("web: listen on %s: %w", addr, err)
@@ -140,6 +154,7 @@ func New(cfg Config) (*Server, error) {
 		// something to answer with - which is always.
 		hasUI:       cfg.Assets != nil,
 		backend:     cfg.Backend,
+		oidc:        gate,
 		features:    featuresFor(cfg.Backend),
 		failures:    newLimiter(),
 		cookies:     loadCookies(cookies),
@@ -381,7 +396,12 @@ func (s *Server) Token() string { return s.token }
 // A configured origin wins over the bind address. Behind a proxy the daemon is
 // bound to a loopback port nobody outside the machine can reach, and printing
 // that is printing a link that does not work.
-func (s *Server) SignInURL() string { return s.Base() + "?token=" + s.token }
+func (s *Server) SignInURL() string {
+	if s.oidc != nil {
+		return s.Base()
+	}
+	return s.Base() + "?token=" + s.token
+}
 
 // Base is the daemon's address with no credential in it.
 func (s *Server) Base() string {

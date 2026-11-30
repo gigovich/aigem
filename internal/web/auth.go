@@ -265,7 +265,7 @@ func (s *Server) secureFor(r *http.Request) bool {
 // phone out. Inside renewWithin it is replaced, so a browser in regular use
 // never reaches the expiry at all.
 func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
-	if s.cookieFresh(r) {
+	if s.oidc != nil || s.cookieFresh(r) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -342,6 +342,10 @@ func (s *Server) revokeCookie(r *http.Request) error {
 // browser would drop its cookie, the file would keep the session, and the next
 // restart would honour it again with nothing left that could present it.
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if s.oidc != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	err := s.revokeCookie(r)
 	// The cookie is cleared either way. This daemon has already dropped the
 	// session, so leaving the browser holding a value only this daemon's file
@@ -403,6 +407,16 @@ func (s *Server) Guard(h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) guard(w http.ResponseWriter, r *http.Request) bool {
 	if !s.originOK(r) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
+		return false
+	}
+	// Not fed to the limiter: behind the proxy every user shares one address.
+	if s.oidc != nil {
+		st, err := s.oidc.check(r)
+		if err == nil {
+			return true
+		}
+		slog.Info("oidc refused", "status", st, "err", err)
+		http.Error(w, http.StatusText(st), st)
 		return false
 	}
 	// The credential is checked first, and a good one is never refused.
