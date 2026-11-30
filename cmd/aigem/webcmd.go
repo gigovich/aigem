@@ -260,13 +260,13 @@ func runWebCommand(args []string) error {
 	defer func() { _ = srv.Close() }()
 	announce.to(srv)
 
-	// The one place the token is meant to be published: this terminal.
-	url := srv.SignInURL()
-	fmt.Println(url)
+	// The terminal is entitled to the token in token mode, so the link is printed here.
+	signIn := srv.SignInURL()
+	fmt.Println(signIn)
 	// With --origin the printed link is the public one, which says nothing about
 	// where the daemon actually bound - and with a kernel-chosen port there
 	// would otherwise be no way to find out.
-	if bound := "http://" + srv.Addr().String() + "/"; !strings.HasPrefix(url, bound) {
+	if bound := "http://" + srv.Addr().String() + "/"; !strings.HasPrefix(signIn, bound) {
 		fmt.Fprintln(os.Stderr, "listening on", srv.Addr())
 	}
 	if !web.HasAssets() {
@@ -274,7 +274,7 @@ func runWebCommand(args []string) error {
 			"note: this binary carries no browser UI; build one with `make web && make build`")
 	}
 	if *open {
-		openBrowser(url)
+		openBrowser(signIn)
 	}
 
 	// Serve in the background so a signal can close the listener: Serve only
