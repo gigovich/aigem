@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -264,5 +265,24 @@ func TestADispatchedTicketIsInTheActivityFeed(t *testing.T) {
 	if len(feed) != 1 || feed[0].Kind != "ticket.started" || feed[0].Text != "Started TCK-1: notes" ||
 		feed[0].RunRef != "RUN-2" {
 		t.Errorf("feed = %+v", feed)
+	}
+}
+
+func TestWebRunsInAProjectGetItsTicketTools(t *testing.T) {
+	b := &webBackend{}
+	if req := b.runRequest(web.NewRun{ProjectID: "PRJ-1"}); len(req.Tools) != 0 {
+		t.Fatalf("tools without a ticket runner: %d", len(req.Tools))
+	}
+	b.ticketRuns = runner.NewTicketRuns(runner.TicketRunsConfig{})
+	if req := b.runRequest(web.NewRun{}); len(req.Tools) != 0 {
+		t.Fatalf("tools for a run in no project: %d", len(req.Tools))
+	}
+	req := b.runRequest(web.NewRun{ProjectID: "PRJ-1", Title: "t"})
+	var names []string
+	for _, tool := range req.Tools {
+		names = append(names, tool.Name())
+	}
+	if !slices.Equal(names, []string{"list_tickets", "get_ticket", "create_ticket"}) || req.ProjectID != "PRJ-1" {
+		t.Fatalf("tools = %v, request = %+v", names, req)
 	}
 }

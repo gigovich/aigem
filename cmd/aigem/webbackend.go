@@ -206,18 +206,22 @@ func (b *webBackend) OpenRun(ctx context.Context, req web.NewRun) (web.Run, erro
 	if err := b.haveRuns(); err != nil {
 		return web.Run{}, err
 	}
-	v, err := b.runs.Create(ctx, runner.RunRequest{
-		Mode:      runner.Mode(req.Mode),
-		Title:     req.Title,
-		Model:     req.Model,
-		ProjectID: req.ProjectID,
-	})
+	v, err := b.runs.Create(ctx, b.runRequest(req))
 	if err != nil {
 		return web.Run{}, webRunError(err)
 	}
 	out := webRun(v)
 	b.recordActivity(web.Activity{Kind: "run.created", Text: "Run created", RunRef: out.ID})
 	return out, nil
+}
+
+// runRequest gives a conversation in a project the project's ticket tools.
+func (b *webBackend) runRequest(req web.NewRun) runner.RunRequest {
+	run := runner.RunRequest{Mode: runner.Mode(req.Mode), Title: req.Title, Model: req.Model, ProjectID: req.ProjectID}
+	if b.ticketRuns != nil && req.ProjectID != "" {
+		run.Tools = b.ticketRuns.ChatTools(req.ProjectID)
+	}
+	return run
 }
 
 func (b *webBackend) Run(_ context.Context, id string) (web.Run, error) {

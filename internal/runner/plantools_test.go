@@ -129,3 +129,33 @@ func TestThePlannerToolsActOnlyWhileTheirRunPlans(t *testing.T) {
 		t.Error("plan_done recorded a summary outside planning")
 	}
 }
+
+func TestChatToolsFileTicketsInTheProject(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	parent, err := f.tickets.Create(f.project, NewTicket{Title: "roadmap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := f.tr.ChatTools(f.project)
+
+	args := `{"title":"Audit the UI","body":"Find gaps.","parent":"` + parent.ID + `"}`
+	out, err := runTool(t, ts, "create_ticket", args)
+	if err != nil || out != "Created TCK-2." {
+		t.Fatalf("create = %q, %v", out, err)
+	}
+	v, err := f.tickets.Get(f.project, "TCK-2")
+	if err != nil || v.Title != "Audit the UI" || v.Body != "Find gaps." || v.Parent != parent.ID {
+		t.Fatalf("created ticket = %+v, %v", v, err)
+	}
+	if _, err := runTool(t, ts, "create_ticket", `{"repo":"nope","title":"x"}`); err == nil {
+		t.Fatal("a repository outside the project was accepted")
+	}
+	out, err = runTool(t, ts, "list_tickets", `{}`)
+	if err != nil || !strings.Contains(out, `"TCK-2"`) || !strings.Contains(out, `"roadmap"`) {
+		t.Fatalf("list = %q, %v", out, err)
+	}
+	out, err = runTool(t, ts, "get_ticket", `{"id":"TCK-2"}`)
+	if err != nil || !strings.Contains(out, "Find gaps.") {
+		t.Fatalf("get = %q, %v", out, err)
+	}
+}

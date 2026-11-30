@@ -43,17 +43,16 @@ const (
 	depsSchema = `{"type":"array","items":{"type":"string"},"description":"ids of the tickets it waits for"}`
 )
 
-// planTools are a planner run's ticket tools. Each acts only while the run's ticket is planning
-// under this run, and every change goes through Tickets with the run's id, so the rules hold.
-func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
+// ticketReadTools list and read the project's tickets; check, when it fails, refuses the call.
+func (t *TicketRuns) ticketReadTools(project string, check func() error) []tools.Tool {
 	return []tools.Tool{
 		&planTool{"list_tickets", "List the project's tickets: id, repo, title, status, parent and dependencies.",
 			`{"type":"object","properties":{}}`,
 			func(context.Context, json.RawMessage) (string, error) {
-				if err := t.planning(tr); err != nil {
+				if err := check(); err != nil {
 					return "", err
 				}
-				views, err := t.tickets.List(tr.project)
+				views, err := t.tickets.List(project)
 				if err != nil {
 					return "", err
 				}
@@ -72,16 +71,57 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 				if err := json.Unmarshal(args, &in); err != nil {
 					return "", err
 				}
-				if err := t.planning(tr); err != nil {
+				if err := check(); err != nil {
 					return "", err
 				}
-				v, err := t.tickets.Get(tr.project, in.ID)
+				v, err := t.tickets.Get(project, in.ID)
 				if err != nil {
 					return "", err
 				}
 				return jsonText(planTicket{ID: v.ID, Repo: v.Repo, Title: v.Title, Status: v.Status,
 					Parent: v.Parent, DependsOn: v.DependsOn, Body: v.Body, Comments: v.Comments})
 			}},
+	}
+}
+
+// ChatTools are the ticket tools of a conversation in the project: it reads the project's
+// tickets and files new ones in the project's own tracker.
+func (t *TicketRuns) ChatTools(project string) []tools.Tool {
+	return append(t.ticketReadTools(project, func() error { return nil }),
+		&planTool{"create_ticket", "Create a ticket in this project's aigem ticket tracker, the one its " +
+			"Tickets screen shows. Use it whenever the person asks for a ticket, instead of writing files. " +
+			`repo is one of the project's repositories, "" for the project directory; parent is a ` +
+			"top-level ticket to file it under; dependsOn lists the tickets it waits for.",
+			`{"type":"object","properties":{"repo":{"type":"string"},"title":{"type":"string"},` +
+				`"body":{"type":"string"},"parent":{"type":"string"},"dependsOn":` + depsSchema +
+				`},"required":["title"]}`,
+			func(ctx context.Context, args json.RawMessage) (string, error) {
+				var in struct {
+					Repo      string   `json:"repo"`
+					Title     string   `json:"title"`
+					Body      string   `json:"body"`
+					Parent    string   `json:"parent"`
+					DependsOn []string `json:"dependsOn"`
+				}
+				if err := json.Unmarshal(args, &in); err != nil {
+					return "", err
+				}
+				if err := t.planRepo(ctx, project, in.Repo); err != nil {
+					return "", err
+				}
+				v, err := t.tickets.Create(project, NewTicket{Repo: in.Repo, Title: in.Title, Body: in.Body,
+					Parent: in.Parent, DependsOn: in.DependsOn, By: "chat"})
+				if err != nil {
+					return "", err
+				}
+				return "Created " + v.ID + ".", nil
+			}})
+}
+
+// planTools are a planner run's ticket tools. Each acts only while the run's ticket is planning
+// under this run, and every change goes through Tickets with the run's id, so the rules hold.
+func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
+	return append(t.ticketReadTools(tr.project, func() error { return t.planning(tr) }),
 		&planTool{"create_subticket", "Create a subticket of the ticket you plan. repo is one of the " +
 			`project's repositories, "" for the project directory; dependsOn lists the tickets it waits for.`,
 			`{"type":"object","properties":{"repo":{"type":"string"},"title":{"type":"string"},` +
@@ -160,7 +200,7 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 				tr.record(summary)
 				return "Recorded. End your turn now; a person reviews the plan.", nil
 			}},
-	}
+	)
 }
 
 // planning refuses a planner tool call unless the run's ticket is planning under this run.
