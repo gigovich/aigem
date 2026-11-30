@@ -107,6 +107,16 @@ export function paletteItems(state: AppState): PaletteItem[] {
       })
     }
   }
+  if (features.projects && state.project) {
+    items.push({
+      id: 'project-settings',
+      label: 'Project settings',
+      hint: 'of the selected project',
+      icon: '⚙',
+      group: 'Navigate',
+      run: go({ screen: 'settings', id: state.project }),
+    })
+  }
   if (features.tickets && state.project) {
     items.push({
       id: 'new-ticket',

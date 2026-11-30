@@ -39,6 +39,7 @@ import { Chat } from '@/screens/Chat'
 import { LoginDialog } from '@/screens/LoginDialog'
 import { Models } from '@/screens/Models'
 import { FirstProject, NewProjectDialog } from '@/screens/NewProjectDialog'
+import { ProjectSettings } from '@/screens/ProjectSettings'
 import { Run } from '@/screens/Run'
 import { Skills } from '@/screens/Skills'
 import { Task } from '@/screens/Task'
@@ -403,6 +404,8 @@ function Screen({
       return <Task key={route.id} id={route.id} />
     case 'repos':
       return <Worktrees />
+    case 'settings':
+      return <ProjectSettings id={route.id} />
     case 'projects':
       return <ProjectSelect id={route.id} />
     default: {
@@ -438,6 +441,7 @@ const TITLES: Record<Route['screen'], string> = {
   skills: 'Skills',
   activity: 'Activity',
   projects: 'Projects',
+  settings: 'Project settings',
 }
 
 function crumbs(route: Route): { label: string; route?: Route }[] {

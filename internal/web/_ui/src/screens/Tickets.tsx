@@ -25,15 +25,13 @@ const PRIMARY =
   'h-6.5 rounded-md border border-primary bg-primary px-2.5 text-[0.78125rem] font-medium text-bg hover:brightness-110'
 
 export function Tickets() {
-  const { project, tickets, name, newOpen, slots, paused, shell, shellForced } = useApp((s) => ({
+  const { project, tickets, name, newOpen, slots, paused } = useApp((s) => ({
     project: s.project,
     tickets: s.tickets,
     name: currentProject(s)?.name ?? '',
     newOpen: s.newTicketOpen,
     slots: currentProject(s)?.slots ?? 0,
     paused: currentProject(s)?.paused ?? false,
-    shell: currentProject(s)?.shell ?? false,
-    shellForced: currentProject(s)?.shellForced ?? false,
   }))
   const running = tickets.filter((t) => t.status === 'running' && !t.progress).length
   const [filter, setFilter] = useState<TicketFilter>('active')
@@ -43,15 +41,6 @@ export function Tickets() {
   useEffect(() => {
     if (newOpen && !project) patchNewTicket(false)
   }, [newOpen, project])
-
-  const dispatch = async (change: ProjectPatch) => {
-    try {
-      await api.updateProject(project, change)
-      await refresh.projects()
-    } catch (err) {
-      setBanner(explain(err))
-    }
-  }
 
   const toggle = (id: string) =>
     setCollapsed((s) => {
@@ -122,40 +111,7 @@ export function Tickets() {
                 </span>
               )}
               {slots > 0 && <span>{`${running} of ${slots} running`}</span>}
-              <label className="flex items-center gap-1">
-                Slots
-                <select
-                  value={slots}
-                  onChange={(e) => void dispatch({ slots: Number(e.target.value) })}
-                  className={INPUT}
-                >
-                  <option value={0}>Off</option>
-                  {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label
-                className="flex items-center gap-1"
-                title={
-                  shellForced
-                    ? 'On for every project: the daemon runs with --ticket-shell'
-                    : "Ticket runs may use bash, with the daemon's environment and network"
-                }
-              >
-                <input
-                  type="checkbox"
-                  checked={shell || shellForced}
-                  disabled={shellForced}
-                  onChange={(e) => void dispatch({ shell: e.target.checked })}
-                />
-                Shell
-              </label>
-              <button type="button" onClick={() => void dispatch({ paused: !paused })} className={BUTTON}>
-                {paused ? 'Resume' : 'Pause'}
-              </button>
+              <DispatchControls id={project} />
             </div>
             <button type="button" onClick={() => patchNewTicket(true)} className={PRIMARY}>
               New ticket
@@ -201,6 +157,66 @@ function TitleCell({ row, all }: { row: TicketRow; all: Ticket[] }) {
         <span className="flex-none text-[0.75rem] text-attention">⧗ waits for {waits.join(', ')}</span>
       )}
     </span>
+  )
+}
+
+export function DispatchControls({ id }: { id: string }) {
+  const { slots, paused, shell, shellForced } = useApp((s) => {
+    const p = s.projects.find((x) => x.id === id)
+    return {
+      slots: p?.slots ?? 0,
+      paused: p?.paused ?? false,
+      shell: p?.shell ?? false,
+      shellForced: p?.shellForced ?? false,
+    }
+  })
+
+  const dispatch = async (change: ProjectPatch) => {
+    try {
+      await api.updateProject(id, change)
+      await refresh.projects()
+    } catch (err) {
+      setBanner(explain(err))
+    }
+  }
+
+  return (
+    <>
+      <label className="flex items-center gap-1">
+        Slots
+        <select
+          value={slots}
+          onChange={(e) => void dispatch({ slots: Number(e.target.value) })}
+          className={INPUT}
+        >
+          <option value={0}>Off</option>
+          {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label
+        className="flex items-center gap-1"
+        title={
+          shellForced
+            ? 'On for every project: the daemon runs with --ticket-shell'
+            : "Ticket runs may use bash, with the daemon's environment and network"
+        }
+      >
+        <input
+          type="checkbox"
+          checked={shell || shellForced}
+          disabled={shellForced}
+          onChange={(e) => void dispatch({ shell: e.target.checked })}
+        />
+        Shell
+      </label>
+      <button type="button" onClick={() => void dispatch({ paused: !paused })} className={BUTTON}>
+        {paused ? 'Resume' : 'Pause'}
+      </button>
+    </>
   )
 }
 

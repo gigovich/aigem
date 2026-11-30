@@ -323,3 +323,74 @@ test('the worktrees row is offered only with projects', async () => {
   const nav = await screen.findByRole('navigation', { name: 'Navigation' })
   expect(within(nav).queryByRole('button', { name: /Worktrees/ })).not.toBeInTheDocument()
 })
+
+test('the settings screen renames the project', async () => {
+  const user = userEvent.setup()
+  let name = 'work'
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects': () => new Response(JSON.stringify([HOME_PROJECT, { ...WORK, name }]), { status: 200 }),
+      'PATCH /api/projects/PRJ-1': () => {
+        name = 'New'
+        return new Response(JSON.stringify({ ...WORK, name }), { status: 200 })
+      },
+    },
+  })
+  const box = await screen.findByRole('textbox', { name: 'Name' })
+  await user.clear(box)
+  await user.type(box, 'New')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(h.sent.find((r) => r.method === 'PATCH')?.body).toBe('{"name":"New"}'))
+  const list = screen.getByRole('list', { name: 'Projects' })
+  expect(await within(list).findByRole('button', { name: /New/ })).toBeInTheDocument()
+})
+
+test('the settings screen removes the project and leaves the page', async () => {
+  const user = userEvent.setup()
+  let listed = PROJECTS
+  const h = await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects': () => new Response(JSON.stringify(listed), { status: 200 }),
+      'DELETE /api/projects/PRJ-1': () => {
+        listed = [HOME_PROJECT]
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Remove project' }))
+  const dialog = await screen.findByRole('dialog', { name: /Remove work/ })
+  expect(dialog).toHaveTextContent('files are kept')
+  await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+  await waitFor(() =>
+    expect(h.sent.some((r) => r.method === 'DELETE' && r.path === '/api/projects/PRJ-1')).toBe(true),
+  )
+  await waitFor(() => expect(window.location.pathname).not.toMatch(/^\/settings/))
+  expect(window.localStorage.getItem('aigem.project')).toBe('PRJ-0')
+})
+
+test('removing a project in use shows the conflict', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-1',
+    routes: { 'DELETE /api/projects/PRJ-1': () => new Response('a run is open in this project', { status: 409 }) },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Remove project' }))
+  const dialog = await screen.findByRole('dialog', { name: /Remove work/ })
+  await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+  expect(await screen.findAllByText('a run is open in this project')).not.toHaveLength(0)
+  expect(window.location.pathname).toBe('/settings/PRJ-1')
+})
+
+test('the gear on a sidebar row opens that project settings', async () => {
+  const user = userEvent.setup()
+  await mountApp({ projects: PROJECTS })
+  const list = await screen.findByRole('list', { name: 'Projects' })
+  const row = within(list).getByRole('button', { name: /work/ }).closest('li') as HTMLElement
+  await user.click(within(row).getByRole('button', { name: 'Project settings' }))
+  expect(window.location.pathname).toBe('/settings/PRJ-1')
+})

@@ -12,14 +12,17 @@ import type {
   Artifact,
   Command,
   DirListing,
+  ForgetPaths,
   Login,
   Meta,
   Model,
   NewModels,
   NewProject,
   NewRun,
+  PathGrant,
   Project,
   ProjectPatch,
+  ProjectTrust,
   Providers,
   ProviderUsage,
   Repository,
@@ -31,6 +34,8 @@ import type {
   Ticket,
   NewTicket,
   TicketPatch,
+  TrustApproval,
+  TrustResult,
   Worktree,
 } from './wire'
 
@@ -134,6 +139,26 @@ export const api = {
     json<Project>(`/api/projects/${encodeURIComponent(id)}`, {
       ...body(patch),
       method: 'PATCH',
+      signal,
+    }),
+  removeProject: async (id: string, signal?: AbortSignal) => {
+    await send(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE', signal })
+  },
+  projectTrust: (id: string, signal?: AbortSignal) =>
+    json<ProjectTrust>(`/api/projects/${encodeURIComponent(id)}/trust`, { signal }),
+  approveHooks: (id: string, req: TrustApproval, signal?: AbortSignal) =>
+    json<TrustResult>(`/api/projects/${encodeURIComponent(id)}/trust/hooks`, { ...body(req), signal }),
+  approveMCP: (id: string, server: string, req: TrustApproval, signal?: AbortSignal) =>
+    json<TrustResult>(
+      `/api/projects/${encodeURIComponent(id)}/trust/mcp/${encodeURIComponent(server)}`,
+      { ...body(req), signal },
+    ),
+  pathGrants: (id: string, signal?: AbortSignal) =>
+    json<PathGrant[]>(`/api/projects/${encodeURIComponent(id)}/paths`, { signal }),
+  forgetPathGrants: (id: string, req: ForgetPaths, signal?: AbortSignal) =>
+    json<{ forgotten: number }>(`/api/projects/${encodeURIComponent(id)}/paths`, {
+      ...body(req),
+      method: 'DELETE',
       signal,
     }),
   projectRepos: (id: string, signal?: AbortSignal) =>

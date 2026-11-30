@@ -77,7 +77,38 @@ export type Project = {
   shellForced?: boolean
 }
 
-export type ProjectPatch = { slots?: number; paused?: boolean; shell?: boolean }
+export type ProjectPatch = { name?: string; slots?: number; paused?: boolean; shell?: boolean }
+
+export type HookDef = { type: string; command: string; args: string[]; shell: string; timeout: number }
+export type HookMatcher = { matcher: string; hooks: HookDef[] }
+export type HookTrust = {
+  hooks: Record<string, HookMatcher[]>
+  disabled: boolean
+  fingerprint: string
+  state: string
+}
+
+export type MCPTrust = {
+  name: string
+  transport: string
+  command: string
+  args: string[]
+  env: Record<string, string>
+  url: string
+  headers: Record<string, string>
+  autoApprove: string[]
+  fingerprint: string
+  state: string
+  policyFingerprint: string
+  policyState: string
+}
+
+export type ProjectTrust = { hooks?: HookTrust; mcp: MCPTrust[] }
+export type TrustApproval = { fingerprint: string; policy?: string }
+export type TrustResult = { openRuns: number }
+
+export type PathGrant = { root: string; dir: string; grantedAt: string }
+export type ForgetPaths = { root: string; dir: string } | { all: true }
 
 /** `dir` is relative to the daemon's root, or absolute under it. */
 export type NewProject = { dir: string; name?: string; gitInit?: boolean }

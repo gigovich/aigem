@@ -65,7 +65,7 @@ export function Sidebar({ route, onNewProject }: Props) {
           navigate({ screen: item.screen })
           setNav(false)
         }}
-        className={`flex h-6.5 w-full items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
+        className={`flex h-6.5 min-w-0 flex-1 items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
           active ? 'bg-s0 font-medium text-fg' : 'text-fg-muted'
         }`}
       >
@@ -112,7 +112,7 @@ export function Sidebar({ route, onNewProject }: Props) {
             {projects.map((p) => {
               const active = p.id === project
               return (
-                <li key={p.id}>
+                <li key={p.id} className="flex items-center">
                   <button
                     type="button"
                     aria-current={active ? 'true' : undefined}
@@ -139,6 +139,18 @@ export function Sidebar({ route, onNewProject }: Props) {
                         <span className="sr-only">failed to load</span>
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Project settings"
+                    title="Project settings"
+                    onClick={() => {
+                      navigate({ screen: 'settings', id: p.id })
+                      setNav(false)
+                    }}
+                    className="h-6.5 w-6 flex-none rounded-[0.3125rem] text-[0.75rem] text-fg-subtle hover:bg-s0 hover:text-fg"
+                  >
+                    ⚙
                   </button>
                 </li>
               )

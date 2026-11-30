@@ -19,6 +19,7 @@ export const SCREENS = [
   'skills',
   'activity',
   'projects',
+  'settings',
 ] as const
 
 export type Screen = (typeof SCREENS)[number]
