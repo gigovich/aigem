@@ -117,3 +117,41 @@ func TestForget(t *testing.T) {
 		t.Fatal("ForgetProject left a grant behind")
 	}
 }
+
+func addUnderFixture(t *testing.T) (root, other string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root, other = tempDir(t), tempDir(t)
+	worktree := filepath.Join(root, ".aigem", "worktrees", "T-1")
+	for _, project := range []string{root, worktree, other} {
+		if err := Add(project, tempDir(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, other
+}
+
+func TestListUnder(t *testing.T) {
+	root, _ := addUnderFixture(t)
+	got, err := ListUnder(root)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ListUnder = %v, %v; want 2 grants", got, err)
+	}
+	for _, g := range got {
+		if !within(root, g.Project) {
+			t.Fatalf("ListUnder returned %s outside %s", g.Project, root)
+		}
+	}
+}
+
+func TestForgetUnder(t *testing.T) {
+	root, other := addUnderFixture(t)
+	n, err := ForgetUnder(root)
+	if err != nil || n != 2 {
+		t.Fatalf("ForgetUnder = %d, %v; want 2", n, err)
+	}
+	all, err := ListAll()
+	if err != nil || len(all) != 1 || all[0].Project != other {
+		t.Fatalf("remaining grants = %v, %v; want only %s", all, err, other)
+	}
+}

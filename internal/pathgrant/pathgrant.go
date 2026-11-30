@@ -165,6 +165,40 @@ func ForgetProject(project string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return forgetWhere(func(g Grant) bool { return g.Project == project })
+}
+
+// ListUnder returns the grants made from dir or any directory inside it, in stored order.
+func ListUnder(dir string) ([]Grant, error) {
+	dir, err := canonical(dir)
+	if err != nil {
+		return nil, err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	f, err := load()
+	if err != nil {
+		return nil, err
+	}
+	var out []Grant
+	for _, g := range f.Grants {
+		if within(dir, g.Project) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// ForgetUnder removes the grants made from dir or any directory inside it, reporting how many went.
+func ForgetUnder(dir string) (int, error) {
+	dir, err := canonical(dir)
+	if err != nil {
+		return 0, err
+	}
+	return forgetWhere(func(g Grant) bool { return within(dir, g.Project) })
+}
+
+func forgetWhere(match func(Grant) bool) (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	f, err := load()
@@ -173,7 +207,7 @@ func ForgetProject(project string) (int, error) {
 	}
 	kept, n := f.Grants[:0], 0
 	for _, g := range f.Grants {
-		if g.Project == project {
+		if match(g) {
 			n++
 			continue
 		}
