@@ -19,7 +19,7 @@ export async function signIn(signal?: AbortSignal): Promise<void> {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   })
   if (res.status === 401 && !token) {
-    throw new Error('Not signed in. Open the link the daemon printed to sign in.')
+    throw new Error('Not signed in. Reload the page, or open the link the daemon printed.')
   }
   if (!res.ok) throw new Error(`sign-in refused: ${res.status}`)
   // Only after it was spent. A refused exchange leaves the token where it is,
