@@ -11,7 +11,7 @@ project skills are approved today.
 
 ## Goals
 
-- A settings page per project at `/projects/{id}/settings`, reachable from the
+- A settings page per project at `/settings/{id}`, reachable from the
   sidebar (a gear on each project row) and from the command palette.
 - Sections:
   1. **General** - rename the project. Show its directory (read-only).
@@ -100,7 +100,8 @@ Trust inspection (new, read-only functions next to the existing evaluate code):
 - `hooks`: project hook definitions plus their fingerprint and trust state.
 - `mcp`: per project-local server - name, transport, command/args or URL,
   autoApprove list, transport fingerprint and state, policy fingerprint and
-  state. Env values and header values are not returned, only their names.
+  state, and every other field the fingerprint covers (env and header values,
+  oauth, disabled), shown in full.
 - `skills`: already exists (`skill.Pending`, the `/api/skills` routes and the
   Skills screen); the Trust section links to it or reuses its calls.
 
@@ -154,7 +155,7 @@ Path grants:
 - Exact component layout and styling within the existing UI style
   (`make web-check`, no prettier).
 - Wire type names and Go function placement.
-- Router shape for `/projects/{id}/settings` (the router is one-id today).
+- Router shape (settled in planning: `/settings/{id}`, the router keeps one id).
 - Tests: registry `Rename`/`Reload` (including reload while runs are open);
   fingerprint mismatch refusal; `ListUnder`/`ForgetUnder`; API handler tests;
   UI tests for remove and approve flows.
