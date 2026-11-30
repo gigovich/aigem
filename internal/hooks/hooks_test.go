@@ -2,11 +2,14 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	projecttrust "github.com/gigovich/aigem/internal/trust"
 )
 
 func TestMatcherMatches(t *testing.T) {
@@ -393,5 +396,54 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const inspectHook = `{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","command":"true"}]}]}}`
+
+func inspectProject(t *testing.T) (string, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".aigem", "settings.json")
+	mustWrite(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	mustWrite(t, path, inspectHook)
+	return dir, path
+}
+
+func TestInspectHooks(t *testing.T) {
+	dir, _ := inspectProject(t)
+	insp, err := Inspect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(insp.Hooks["PreToolUse"]) != 1 || insp.Fingerprint == "" || insp.State != projecttrust.StatePending {
+		t.Fatalf("inspection = %+v", insp)
+	}
+}
+
+func TestApproveHooks(t *testing.T) {
+	dir, _ := inspectProject(t)
+	insp, _ := Inspect(dir)
+	if err := Approve(dir, insp.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if insp, _ = Inspect(dir); insp.State != projecttrust.StateAllowed {
+		t.Fatalf("state = %s", insp.State)
+	}
+	if r, _ := Load(dir); r.HasUntrustedProjectHooks() {
+		t.Fatal("hooks still untrusted after approval")
+	}
+}
+
+func TestApproveHooksRefusesChangedFingerprint(t *testing.T) {
+	dir, path := inspectProject(t)
+	insp, _ := Inspect(dir)
+	mustWrite(t, path, `{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","command":"id"}]}]}}`)
+	if err := Approve(dir, insp.Fingerprint); !errors.Is(err, projecttrust.ErrChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if insp, _ = Inspect(dir); insp.State != projecttrust.StatePending {
+		t.Fatalf("state = %s", insp.State)
 	}
 }

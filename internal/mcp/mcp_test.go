@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -367,5 +368,68 @@ func TestRuntimeConfigsGateProjectLocalMCP(t *testing.T) {
 	cfgs, warns = RuntimeConfigs(root, false)
 	if len(warns) != 0 || len(cfgs) != 2 {
 		t.Fatalf("persisted trust configs=%+v warnings=%v, want both servers and no warnings", cfgs, warns)
+	}
+}
+
+func projectServersFixture(t *testing.T) (string, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".mcp.json")
+	doc := `{"mcpServers":{"a":{"command":"echo","args":["x"],"env":{"K":"V"}},` +
+		`"b":{"url":"https://example.com/mcp","autoApprove":["read"]}}}`
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, path
+}
+
+func TestProjectServers(t *testing.T) {
+	root, _ := projectServersFixture(t)
+	servers, warns := ProjectServers(root)
+	if len(warns) != 0 || len(servers) != 2 {
+		t.Fatalf("servers=%+v warns=%v", servers, warns)
+	}
+	a, b := servers[0], servers[1]
+	if a.Name != "a" || a.Config.Env["K"] != "V" || a.Transport != "stdio" || a.State != projecttrust.StatePending ||
+		a.PolicyFingerprint != "" {
+		t.Fatalf("a = %+v", a)
+	}
+	if b.Name != "b" || b.PolicyFingerprint == "" || b.State != projecttrust.StatePending ||
+		b.PolicyState != projecttrust.StatePending {
+		t.Fatalf("b = %+v", b)
+	}
+}
+
+func TestApproveServer(t *testing.T) {
+	root, _ := projectServersFixture(t)
+	servers, _ := ProjectServers(root)
+	for _, s := range servers {
+		if err := ApproveServer(root, s.Name, s.Fingerprint, s.PolicyFingerprint); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgs, warns := RuntimeConfigs(root, false)
+	if len(warns) != 0 || len(cfgs) != 2 || len(cfgs[1].cfg.AutoApprove) != 1 {
+		t.Fatalf("cfgs=%+v warns=%v", cfgs, warns)
+	}
+	err := ApproveServer(root, "nope", "", "")
+	if err == nil || !strings.Contains(err.Error(), "no project MCP server named nope") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestApproveServerRefusesChangedFingerprint(t *testing.T) {
+	root, path := projectServersFixture(t)
+	servers, _ := ProjectServers(root)
+	doc := `{"mcpServers":{"a":{"command":"echo","args":["y"]}}}`
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveServer(root, "a", servers[0].Fingerprint, ""); !errors.Is(err, projecttrust.ErrChanged) {
+		t.Fatalf("err = %v", err)
 	}
 }

@@ -17,6 +17,9 @@ import (
 	"github.com/gigovich/aigem/internal/config"
 )
 
+// ErrChanged reports that approved definitions differ from the ones the user was shown.
+var ErrChanged = errors.New("the definitions changed since they were shown; reload the page")
+
 // Capability identifies an independently approved project-origin risk surface.
 type Capability string
 

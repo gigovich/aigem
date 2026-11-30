@@ -1,8 +1,10 @@
 package hooks
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/gigovich/aigem/internal/config"
 	projecttrust "github.com/gigovich/aigem/internal/trust"
 )
 
@@ -33,4 +35,38 @@ func approveHooks(dir, fingerprint string) error {
 		return fmt.Errorf("approve project hooks: %w", err)
 	}
 	return nil
+}
+
+// Inspection is the project-local hook configuration and its approval state.
+type Inspection struct {
+	Hooks       map[string][]Matcher
+	Disabled    bool
+	Fingerprint string
+	State       projecttrust.State
+}
+
+// Inspect returns the project-local hooks under cwd and whether they are approved.
+func Inspect(cwd string) (Inspection, error) {
+	r, warns := Load(cwd)
+	insp := Inspection{Hooks: r.project, Disabled: r.projectDisabled, Fingerprint: r.fingerprint}
+	if r.fingerprint != "" {
+		status, err := hookTrustStatus(r.dir, r.fingerprint)
+		if err != nil {
+			return insp, err
+		}
+		insp.State = status.State
+	}
+	return insp, errors.Join(warns...)
+}
+
+// Approve approves the project hooks only if they still match fingerprint.
+func Approve(cwd, fingerprint string) error {
+	insp, err := Inspect(cwd)
+	if err != nil {
+		return err
+	}
+	if insp.Fingerprint != fingerprint {
+		return projecttrust.ErrChanged
+	}
+	return approveHooks(config.ProjectDir(cwd), fingerprint)
 }

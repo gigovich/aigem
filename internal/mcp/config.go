@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -123,34 +124,7 @@ func Configs(cwd string) ([]namedConfig, []error) {
 func RuntimeConfigs(cwd string, trustProject bool) ([]namedConfig, []error) {
 	projectDir := config.ProjectDir(cwd)
 	cfgs, warns := loadConfigsWithProject(config.MCPFiles(cwd), projectDir)
-	legacyTargets := map[projecttrust.Capability][]projecttrust.CurrentTarget{
-		projecttrust.CapabilityMCPStdio:  nil,
-		projecttrust.CapabilityMCPHTTP:   nil,
-		projecttrust.CapabilityMCPPolicy: nil,
-	}
-	for _, nc := range cfgs {
-		if !nc.projectLocal {
-			continue
-		}
-		transport, _ := nc.cfg.Transport()
-		capability := projecttrust.CapabilityMCPStdio
-		if transport == "http" {
-			capability = projecttrust.CapabilityMCPHTTP
-		}
-		if fingerprint, err := mcpTransportFingerprint(nc.cfg); err == nil {
-			legacyTargets[capability] = append(legacyTargets[capability], projecttrust.CurrentTarget{Target: nc.name, Fingerprint: fingerprint})
-		}
-		if len(nc.cfg.AutoApprove) > 0 {
-			if fingerprint, err := mcpPolicyFingerprint(nc.name, nc.cfg.AutoApprove); err == nil {
-				legacyTargets[projecttrust.CapabilityMCPPolicy] = append(legacyTargets[projecttrust.CapabilityMCPPolicy], projecttrust.CurrentTarget{Target: nc.name, Fingerprint: fingerprint})
-			}
-		}
-	}
-	for _, capability := range []projecttrust.Capability{projecttrust.CapabilityMCPStdio, projecttrust.CapabilityMCPHTTP, projecttrust.CapabilityMCPPolicy} {
-		if err := projecttrust.MigrateLegacy(projectDir, capability, legacyTargets[capability]); err != nil {
-			warns = append(warns, fmt.Errorf("migrate legacy %s trust: %w", capability, err))
-		}
-	}
+	warns = append(warns, migrateLegacy(projectDir, cfgs)...)
 	out := make([]namedConfig, 0, len(cfgs))
 	for _, nc := range cfgs {
 		if !nc.projectLocal {
@@ -158,10 +132,7 @@ func RuntimeConfigs(cwd string, trustProject bool) ([]namedConfig, []error) {
 			continue
 		}
 		transport, _ := nc.cfg.Transport()
-		capability := projecttrust.CapabilityMCPStdio
-		if transport == "http" {
-			capability = projecttrust.CapabilityMCPHTTP
-		}
+		capability := transportCapability(nc.cfg)
 		fingerprint, err := mcpTransportFingerprint(nc.cfg)
 		if err != nil {
 			warns = append(warns, fmt.Errorf("fingerprint project-local %s MCP server %q: %w", transport, nc.name, err))
@@ -220,4 +191,118 @@ func mcpPolicyFingerprint(server string, autoApprove []string) (string, error) {
 		Server      string   `json:"server"`
 		AutoApprove []string `json:"autoApprove"`
 	}{Server: server, AutoApprove: autoApprove})
+}
+
+func transportCapability(cfg ServerConfig) projecttrust.Capability {
+	if transport, _ := cfg.Transport(); transport == "http" {
+		return projecttrust.CapabilityMCPHTTP
+	}
+	return projecttrust.CapabilityMCPStdio
+}
+
+func migrateLegacy(projectDir string, cfgs []namedConfig) []error {
+	targets := map[projecttrust.Capability][]projecttrust.CurrentTarget{
+		projecttrust.CapabilityMCPStdio:  nil,
+		projecttrust.CapabilityMCPHTTP:   nil,
+		projecttrust.CapabilityMCPPolicy: nil,
+	}
+	for _, nc := range cfgs {
+		if !nc.projectLocal {
+			continue
+		}
+		capability := transportCapability(nc.cfg)
+		if fp, err := mcpTransportFingerprint(nc.cfg); err == nil {
+			targets[capability] = append(targets[capability], projecttrust.CurrentTarget{Target: nc.name, Fingerprint: fp})
+		}
+		if len(nc.cfg.AutoApprove) > 0 {
+			if fp, err := mcpPolicyFingerprint(nc.name, nc.cfg.AutoApprove); err == nil {
+				capability := projecttrust.CapabilityMCPPolicy
+				targets[capability] = append(targets[capability], projecttrust.CurrentTarget{Target: nc.name, Fingerprint: fp})
+			}
+		}
+	}
+	var warns []error
+	for capability, current := range targets {
+		if err := projecttrust.MigrateLegacy(projectDir, capability, current); err != nil {
+			warns = append(warns, fmt.Errorf("migrate legacy %s trust: %w", capability, err))
+		}
+	}
+	return warns
+}
+
+// ProjectServer is one project-local MCP server with its approval state.
+type ProjectServer struct {
+	Name              string
+	Config            ServerConfig
+	Transport         string
+	Fingerprint       string
+	State             projecttrust.State
+	PolicyFingerprint string
+	PolicyState       projecttrust.State
+}
+
+// ProjectServers returns the project-local MCP servers under cwd, in config order.
+func ProjectServers(cwd string) ([]ProjectServer, []error) {
+	projectDir := config.ProjectDir(cwd)
+	cfgs, warns := loadConfigsWithProject(config.MCPFiles(cwd), projectDir)
+	warns = append(warns, migrateLegacy(projectDir, cfgs)...)
+	var out []ProjectServer
+	for _, nc := range cfgs {
+		if !nc.projectLocal {
+			continue
+		}
+		ps := ProjectServer{Name: nc.name, Config: nc.cfg}
+		ps.Transport, _ = nc.cfg.Transport()
+		var err error
+		ps.Fingerprint, ps.State, err = evaluate(projectDir, transportCapability(nc.cfg), nc.name,
+			func() (string, error) { return mcpTransportFingerprint(nc.cfg) })
+		if err != nil {
+			warns = append(warns, fmt.Errorf("project-local MCP server %q: %w", nc.name, err))
+			continue
+		}
+		if len(nc.cfg.AutoApprove) > 0 {
+			ps.PolicyFingerprint, ps.PolicyState, err = evaluate(
+				projectDir, projecttrust.CapabilityMCPPolicy, nc.name,
+				func() (string, error) { return mcpPolicyFingerprint(nc.name, nc.cfg.AutoApprove) })
+			if err != nil {
+				warns = append(warns, fmt.Errorf("project-local MCP approval policy for %q: %w", nc.name, err))
+				continue
+			}
+		}
+		out = append(out, ps)
+	}
+	return out, warns
+}
+
+func evaluate(
+	dir string, capability projecttrust.Capability, target string, fingerprint func() (string, error),
+) (string, projecttrust.State, error) {
+	fp, err := fingerprint()
+	if err != nil {
+		return "", "", err
+	}
+	status, err := projecttrust.Evaluate(dir, capability, target, fp)
+	return fp, status.State, err
+}
+
+// ApproveServer approves a project-local server only if it still matches the shown fingerprints.
+func ApproveServer(cwd, name, fingerprint, policyFingerprint string) error {
+	servers, warns := ProjectServers(cwd)
+	for _, ps := range servers {
+		if ps.Name != name {
+			continue
+		}
+		if ps.Fingerprint != fingerprint || ps.PolicyFingerprint != policyFingerprint {
+			return projecttrust.ErrChanged
+		}
+		dir := config.ProjectDir(cwd)
+		if err := projecttrust.Approve(dir, transportCapability(ps.Config), name, fingerprint, "web"); err != nil {
+			return err
+		}
+		if policyFingerprint == "" {
+			return nil
+		}
+		return projecttrust.Approve(dir, projecttrust.CapabilityMCPPolicy, name, policyFingerprint, "web")
+	}
+	return errors.Join(append(warns, fmt.Errorf("no project MCP server named %s", name))...)
 }
