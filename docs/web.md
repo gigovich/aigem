@@ -192,6 +192,7 @@ Signing out does not close WebSockets that are already open on other devices.
 | `/healthz`  | `{"ok":true}`, unauthenticated: a liveness probe and nothing else |
 | `POST /api/auth/session` | trades the token for a cookie, or renews one close to expiry (OIDC mode: 204, does nothing) |
 | `DELETE /api/auth/session` | signs this browser out, on the daemon as well as in the browser (OIDC mode: 204, does nothing) |
+| `GET /api/auth/sign-out` | outside the guard: 302 to `--sign-out-url`, else 404 |
 | `GET /api/meta` | version, default model, `ui`, the feature map, and the revision it is at |
 | `GET /api/socket` | the control stream: what changed elsewhere in the daemon |
 | `GET /api/runs` | the conversations this daemon knows about, oldest first |

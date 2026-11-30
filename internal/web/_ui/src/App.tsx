@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { api, ApiError } from '@/lib/api'
 import { canonicalise, getRoute, replace, resync, subscribeRoute } from '@/lib/route'
 import type { Route } from '@/lib/route'
-import { signIn } from '@/lib/auth'
+import { NOT_ALLOWED, signIn } from '@/lib/auth'
 import {
   clearBanner,
   conversationId,
@@ -219,6 +219,7 @@ export default function App() {
         <p role="status" className="m-0 max-w-[60ch] font-mono text-meta text-fg-subtle">
           {fatal}
         </p>
+        {fatal === NOT_ALLOWED && <a href="/api/auth/sign-out">Sign out</a>}
       </main>
     )
   }

@@ -300,6 +300,20 @@ func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleSignOut sends a browser the guard refused to the sign-out address. It sits outside the guard
+// because the user it serves is the one the guard turned away.
+func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) {
+	if !s.originOK(r) {
+		http.Error(w, "forbidden origin", http.StatusForbidden)
+		return
+	}
+	if s.signOut == "" {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, s.signOut, http.StatusFound)
+}
+
 // revokeCookie forgets the browser session this request carries, if any, and
 // reports whether that removal reached the disk.
 //

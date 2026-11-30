@@ -1,3 +1,5 @@
+export const NOT_ALLOWED = 'This account is not allowed here.'
+
 /**
  * Trade the token in the address bar for a cookie.
  *
@@ -21,6 +23,7 @@ export async function signIn(signal?: AbortSignal): Promise<void> {
   if (res.status === 401 && !token) {
     throw new Error('Not signed in. Reload the page, or open the link the daemon printed.')
   }
+  if (res.status === 403) throw new Error(NOT_ALLOWED)
   if (!res.ok) throw new Error(`sign-in refused: ${res.status}`)
   // Only after it was spent. A refused exchange leaves the token where it is,
   // because it is the only credential the page has and a reload is the whole

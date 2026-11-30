@@ -194,3 +194,10 @@ test('choosing a session makes it the address', async () => {
   await user.click(row!)
   expect(window.location.pathname).toBe('/chat/r-1')
 })
+
+test('offers sign out when the account is not allowed', async () => {
+  installDaemon({ routes: { '/api/auth/session': () => new Response(null, { status: 403 }) } })
+  render(<App />)
+  expect(await screen.findByRole('status')).toHaveTextContent('This account is not allowed here.')
+  expect(screen.getByRole('link', { name: 'Sign out' })).toHaveAttribute('href', '/api/auth/sign-out')
+})

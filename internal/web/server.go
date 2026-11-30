@@ -214,6 +214,8 @@ func (s *Server) routes() {
 	s.api("POST /api/auth/session", s.handleAuthSession)
 	s.api("DELETE /api/auth/session", s.handleAuthLogout)
 	s.mux.HandleFunc("/api/auth/session", methodNotAllowed("POST, DELETE"))
+	s.mux.HandleFunc("GET /api/auth/sign-out", s.handleSignOut)
+	s.mux.HandleFunc("/api/auth/sign-out", methodNotAllowed("GET, HEAD"))
 	s.api("GET /api/meta", s.handleMeta)
 	s.mux.HandleFunc("/api/meta", methodNotAllowed("GET, HEAD"))
 	s.api("GET /api/socket", s.handleControlSocket)

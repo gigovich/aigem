@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `aigem web --oidc-issuer`, `--oidc-client-id` and `--oidc-allow` accept a verified OIDC ID
   token (`Authorization: Bearer`) from a proxy such as oauth2-proxy instead of the internal
   token, and `--sign-out-url` gives the page a sign-out address. See "Behind an OIDC proxy"
-  in `docs/web.md`.
+  in `docs/web.md`. An account the proxy lets in but `--oidc-allow` refuses sees a Sign out
+  link instead of a dead end.
 
 ### Security
 

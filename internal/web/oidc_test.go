@@ -243,3 +243,45 @@ func TestOIDCPrintsNoToken(t *testing.T) {
 		t.Fatalf("SignInURL = %q, carries a token", u)
 	}
 }
+
+func signOutGet(t *testing.T, srv *Server, prepare func(*http.Request)) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.Base()+"api/auth/sign-out", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(req)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	return res
+}
+
+func TestSignOutRouteRedirects(t *testing.T) {
+	srv := oidcServer(t, fakeIssuer(t), Config{SignOutURL: "/oauth2/sign_out?rd=x"})
+	res := signOutGet(t, srv, func(*http.Request) {})
+	if res.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want 302", res.StatusCode)
+	}
+	if got := res.Header.Get("Location"); got != "/oauth2/sign_out?rd=x" {
+		t.Fatalf("Location = %q", got)
+	}
+}
+
+func TestSignOutRouteWithoutURL(t *testing.T) {
+	srv := oidcServer(t, fakeIssuer(t), Config{})
+	if got := signOutGet(t, srv, func(*http.Request) {}).StatusCode; got != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", got)
+	}
+}
+
+func TestSignOutRouteChecksHost(t *testing.T) {
+	srv := oidcServer(t, fakeIssuer(t), Config{SignOutURL: "/oauth2/sign_out"})
+	res := signOutGet(t, srv, func(r *http.Request) { r.Host = "evil.test" })
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", res.StatusCode)
+	}
+}
