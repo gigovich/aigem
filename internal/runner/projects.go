@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/store"
 )
@@ -452,6 +453,7 @@ func (p *Projects) Reload(id string) (open int, err error) {
 	held := pr.envRefs[old] > 0
 	v := p.viewLocked(pr)
 	p.mu.Unlock()
+	evictProjectRuntime(config.ProjectDir(v.Dir))
 	if !held && old != nil {
 		old.Close()
 	}

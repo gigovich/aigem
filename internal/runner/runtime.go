@@ -125,3 +125,11 @@ func releaseProjectRuntime(runtime *ProjectRuntime) {
 		}
 	})
 }
+
+// evictProjectRuntime drops root's runtime from the cache so the next acquire builds a fresh one.
+// Holders keep the old runtime, and its last release still closes it.
+func evictProjectRuntime(root string) {
+	projectRuntimes.Lock()
+	delete(projectRuntimes.items, root)
+	projectRuntimes.Unlock()
+}
