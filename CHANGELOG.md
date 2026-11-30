@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `aigem web --oidc-issuer`, `--oidc-client-id` and `--oidc-allow` accept a verified OIDC ID
+  token (`Authorization: Bearer`) from a proxy such as oauth2-proxy instead of the internal
+  token, and `--sign-out-url` gives the page a sign-out address. See "Behind an OIDC proxy"
+  in `docs/web.md`.
+
 ### Security
 
 - Built with Go 1.27.4 (GO-2026-6859 in `net/http`) and `github.com/gobwas/ws` v1.5.0

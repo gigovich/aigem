@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,14 +67,14 @@ func TestWebCommandRefusesAMalformedOrigin(t *testing.T) {
 // Repeatable, because a daemon can be reached under a tailnet name and a LAN
 // one at the same time.
 func TestOriginListCollectsEveryFlag(t *testing.T) {
-	var got originList
+	var got stringList
 	for _, v := range []string{"https://a.test", "https://b.test"} {
 		if err := got.Set(v); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(got) != 2 || got[0] != "https://a.test" || got[1] != "https://b.test" {
-		t.Errorf("originList = %v, want both in order", got)
+		t.Errorf("stringList = %v, want both in order", got)
 	}
 	if want := "https://a.test,https://b.test"; got.String() != want {
 		t.Errorf("String() = %q, want %q", got.String(), want)
@@ -130,5 +131,67 @@ func TestSignOutForgetsTheSessionsFile(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Errorf("the sessions file survived --sign-out: %v", err)
+	}
+}
+
+func TestOIDCFromFlags(t *testing.T) {
+	tests := []struct {
+		name             string
+		issuer, clientID string
+		allow            []string
+		wantNil          bool
+		wantErr          string
+	}{
+		{name: "all empty", wantNil: true},
+		{name: "issuer without client id", issuer: "https://i", allow: []string{"1"},
+			wantErr: "--oidc-client-id"},
+		{name: "client id without issuer", clientID: "c", allow: []string{"1"}, wantErr: "--oidc-issuer"},
+		{name: "allow alone", allow: []string{"1"}, wantErr: "--oidc-issuer"},
+		{name: "no allow", issuer: "https://i", clientID: "c", wantErr: "--oidc-allow"},
+		{name: "empty allow entry", issuer: "https://i", clientID: "c", allow: []string{"1", ""},
+			wantErr: "--oidc-allow"},
+		{name: "all set", issuer: "https://i", clientID: "c", allow: []string{"1", "2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := oidcFromFlags(tt.issuer, tt.clientID, tt.allow)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to name %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantNil {
+				if got != nil {
+					t.Fatalf("got %+v, want nil", got)
+				}
+				return
+			}
+			if got.Issuer != tt.issuer || got.ClientID != tt.clientID || !slices.Equal(got.Allow, tt.allow) {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestCheckSignOutURL(t *testing.T) {
+	for _, v := range []string{"", "/oauth2/sign_out?rd=https%3A%2F%2Fx", "https://x/y"} {
+		if err := checkSignOutURL(v, true); err != nil {
+			t.Errorf("checkSignOutURL(%q) = %v, want nil", v, err)
+		}
+	}
+	for _, v := range []string{"javascript:alert(1)", "//evil.example/x", `/\evil.example/x`, "http://x/y", "x/y"} {
+		if err := checkSignOutURL(v, true); err == nil {
+			t.Errorf("checkSignOutURL(%q) = nil, want an error", v)
+		}
+	}
+	if err := checkSignOutURL("/oauth2/sign_out", false); err == nil {
+		t.Error("a sign-out URL without --oidc-issuer was accepted")
+	}
+	if err := checkSignOutURL("", false); err != nil {
+		t.Errorf("no sign-out URL and no oidc = %v, want nil", err)
 	}
 }

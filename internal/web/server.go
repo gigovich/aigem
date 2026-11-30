@@ -54,6 +54,8 @@ type Config struct {
 	Backend Backend
 	// OIDC, when set, replaces the token and the cookie with a verified Bearer ID token.
 	OIDC *OIDCConfig
+	// SignOutURL is where a page sends the browser to sign out in OIDC mode; /api/meta carries it.
+	SignOutURL string
 }
 
 // Server is a running daemon.
@@ -73,6 +75,7 @@ type Server struct {
 	http *http.Server
 
 	oidc     *oidcGate
+	signOut  string
 	failures *limiter
 	sockets  sockets
 	// hub carries state deltas to the connected pages and owns the daemon's
@@ -155,6 +158,7 @@ func New(cfg Config) (*Server, error) {
 		hasUI:       cfg.Assets != nil,
 		backend:     cfg.Backend,
 		oidc:        gate,
+		signOut:     cfg.SignOutURL,
 		features:    featuresFor(cfg.Backend),
 		failures:    newLimiter(),
 		cookies:     loadCookies(cookies),

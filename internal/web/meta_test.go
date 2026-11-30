@@ -176,3 +176,31 @@ func TestMetaIsStampedWithARevisionItCannotPredate(t *testing.T) {
 			"a page would mark itself current at a revision this answer predates", got.Rev, at)
 	}
 }
+
+func TestMetaCarriesSignOutURL(t *testing.T) {
+	raw := func(cfg Config) map[string]any {
+		srv := newTestServer(t, cfg)
+		req, err := http.NewRequest(http.MethodGet, srv.Base()+"api/meta", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+srv.Token())
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var m map[string]any
+		if err := json.NewDecoder(res.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	const want = "/oauth2/sign_out?rd=x"
+	if got := raw(Config{SignOutURL: want})["signOutURL"]; got != want {
+		t.Errorf("signOutURL = %v, want %q", got, want)
+	}
+	if got, ok := raw(Config{})["signOutURL"]; ok {
+		t.Errorf("signOutURL = %v, want the key absent", got)
+	}
+}

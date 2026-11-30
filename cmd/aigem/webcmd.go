@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -35,6 +37,13 @@ const webUsage = `usage:
   aigem web --addr 0.0.0.0:7777 --origin https://aigem.example.ts.net
                                   serve where the network can reach, under a
                                   name requests are checked against
+  aigem web --addr 100.64.0.5:7777 --origin https://aigem.example.com \
+            --oidc-issuer https://auth.example.com --oidc-client-id 123 --oidc-allow 456
+                                  accept a verified OIDC ID token instead
+
+With --oidc-issuer the internal token and the cookie are not accepted at all,
+and no token is printed. The daemon expects oauth2-proxy (or any proxy) to send
+"Authorization: Bearer <ID token>" and lets in only the subjects in --oidc-allow.
 
 The printed URL carries the token the browser signs in with. The page trades it
 for a cookie and takes it back out of the address bar, but until it does it is a
@@ -56,15 +65,48 @@ request can be trusted to supply the name to check against. A loopback bind with
 A binary built with a plain "go build" carries no UI and says so when a page is
 requested. Build one with "make web && make build".`
 
-// originList collects a repeatable --origin. A daemon reached under two names -
+// stringList collects a repeatable flag. A daemon reached under two names -
 // a tailnet name and a LAN one - needs both, and one flag per name is how every
 // other repeatable flag in this binary reads.
-type originList []string
+type stringList []string
 
-func (o *originList) String() string { return strings.Join(*o, ",") }
+func (l *stringList) String() string { return strings.Join(*l, ",") }
 
-func (o *originList) Set(v string) error {
-	*o = append(*o, v)
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+func oidcFromFlags(issuer, clientID string, allow []string) (*web.OIDCConfig, error) {
+	if issuer == "" && clientID == "" && len(allow) == 0 {
+		return nil, nil
+	}
+	if issuer == "" || clientID == "" {
+		return nil, errors.New("--oidc-issuer and --oidc-client-id go together")
+	}
+	if len(allow) == 0 || slices.Contains(allow, "") {
+		return nil, errors.New("--oidc-allow needs at least one non-empty subject")
+	}
+	return &web.OIDCConfig{Issuer: issuer, ClientID: clientID, Allow: allow}, nil
+}
+
+func checkSignOutURL(v string, oidc bool) error {
+	if v == "" {
+		return nil
+	}
+	if !oidc {
+		return errors.New("--sign-out-url needs --oidc-issuer")
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return fmt.Errorf("--sign-out-url: %w", err)
+	}
+	httpsURL := u.Scheme == "https" && u.Host != ""
+	localPath := u.Scheme == "" && u.Host == "" && strings.HasPrefix(v, "/") &&
+		!strings.HasPrefix(v, "//") && !strings.Contains(v, `\`)
+	if !httpsURL && !localPath {
+		return errors.New("--sign-out-url must be an https:// URL or a path starting with a single /")
+	}
 	return nil
 }
 
@@ -79,9 +121,15 @@ func runWebCommand(args []string) error {
 		"forget every browser session before serving, so each one signs in again.\n"+
 			"Stop any running daemon first, or it will keep honouring them.\n"+
 			"Refuses to serve at all if the sessions cannot be forgotten")
-	var origins originList
+	var origins stringList
 	fs.Var(&origins, "origin", "public origin this daemon is reached at, scheme and all;\n"+
 		"repeat for more than one. Required to bind an address the network can reach")
+	issuer := fs.String("oidc-issuer", "", "OIDC issuer URL; with it, a verified Bearer ID token replaces the\n"+
+		"token and the cookie")
+	clientID := fs.String("oidc-client-id", "", "OIDC client id the ID token must be issued to")
+	var allow stringList
+	fs.Var(&allow, "oidc-allow", "subject (sub) allowed to sign in; repeat for more than one")
+	signOutURL := fs.String("sign-out-url", "", "where the page sends the browser to sign out (needs --oidc-issuer)")
 	rootFlag := fs.String("root", "", "the directory new projects are picked from (default: the current one)")
 	ticketShell := fs.Bool("ticket-shell", false,
 		"give every project's ticket runs bash; without it, each project turns it on for itself")
@@ -94,6 +142,14 @@ func runWebCommand(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("%w\n\n%s", err, webUsage)
+	}
+
+	oidc, err := oidcFromFlags(*issuer, *clientID, allow)
+	if err != nil {
+		return err
+	}
+	if err := checkSignOutURL(*signOutURL, oidc != nil); err != nil {
+		return err
 	}
 
 	// Every run belongs to a project, and the project registry lives in the
@@ -195,6 +251,8 @@ func runWebCommand(args []string) error {
 		Assets:     web.Assets(),
 		CookieFile: cookies,
 		Backend:    backend,
+		OIDC:       oidc,
+		SignOutURL: *signOutURL,
 	})
 	if err != nil {
 		return err

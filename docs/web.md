@@ -144,6 +144,47 @@ The scheme is part of the match: `https://name` and `http://name` are different
 origins, and a cookie issued under an `https` origin is marked `Secure` even
 though the hop to the daemon is plain HTTP.
 
+### Behind an OIDC proxy
+
+For a daemon reached over the internet, let an OIDC proxy sign people in and have the
+daemon check the ID token the proxy forwards:
+
+```sh
+aigem web --addr 100.64.0.5:7777 --origin https://aigem.example.com \
+  --oidc-issuer https://auth.example.com --oidc-client-id 123 \
+  --oidc-allow 456 --oidc-allow 789
+```
+
+`--oidc-issuer` and `--oidc-client-id` go together, and `--oidc-allow` (repeat it) is
+required. The daemon contacts the issuer at startup and exits if it cannot. Every request
+must then carry `Authorization: Bearer <ID token>`. The token is checked for its signature,
+issuer, expiry, audience and `azp` (both the client id), and its `sub` must be one of
+`--oidc-allow`. A valid token for a subject that is not listed gets `403`.
+
+In this mode the internal token and the `aigem` cookie are not accepted at all, and the
+daemon prints its address without `?token=`. The page and `/healthz` stay public, as before.
+
+The settings in oauth2-proxy that matter:
+
+- `pass_authorization_header = true`, so the ID token reaches the daemon as a Bearer.
+- `cookie_expire` shorter than the ID token lifetime (for example `"11h"` for a 12h
+  token). The proxy session then always ends before the token does.
+- `code_challenge_method = "S256"`.
+
+Without a refresh token the user logs in again when the proxy cookie expires.
+
+`--sign-out-url` (only with `--oidc-issuer`) is where the page sends the browser when the
+user signs out. It must be an `https://` URL or a path that starts with a single `/` and
+has no `\`. With oauth2-proxy and Zitadel, this clears the proxy cookie and then the
+Zitadel session, and returns to the app (`CID` is the client id; the inner URI is encoded
+twice on purpose):
+
+```
+/oauth2/sign_out?rd=https%3A%2F%2Fauth.example.com%2Foidc%2Fv1%2Fend_session%3Fclient_id%3DCID%26post_logout_redirect_uri%3Dhttps%253A%252F%252Faigem.example.com%252F
+```
+
+Signing out does not close WebSockets that are already open on other devices.
+
 ## What it serves
 
 | Path        | |

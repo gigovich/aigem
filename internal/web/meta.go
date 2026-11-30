@@ -90,10 +90,12 @@ type metaResponse struct {
 	// must not be able to claim it has one.
 	UI       bool            `json:"ui"`
 	Features map[string]bool `json:"features"`
+	// SignOutURL is set only when the operator gave one; a page then signs out by going there.
+	SignOutURL string `json:"signOutURL,omitempty"`
 }
 
 func (s *Server) metaBody(rev uint64, m Meta) metaResponse {
-	return metaResponse{Meta: m, Rev: rev, UI: s.hasUI, Features: s.features}
+	return metaResponse{Meta: m, Rev: rev, UI: s.hasUI, Features: s.features, SignOutURL: s.signOut}
 }
 
 // handleMeta describes the daemon to a signed-in page.
