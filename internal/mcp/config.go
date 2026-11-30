@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -279,6 +280,9 @@ func ProjectServers(cwd string) ([]ProjectServer, []error) {
 	return out, warns
 }
 
+// ErrNoServer is returned by ApproveServer for a name no project-local server has.
+var ErrNoServer = errors.New("no project MCP server")
+
 // ApproveServer approves a project-local server only if it still matches the shown fingerprints.
 func ApproveServer(cwd, name, fingerprint, policyFingerprint string) error {
 	servers, _ := ProjectServers(cwd)
@@ -298,5 +302,5 @@ func ApproveServer(cwd, name, fingerprint, policyFingerprint string) error {
 		}
 		return projecttrust.Approve(dir, projecttrust.CapabilityMCPPolicy, name, policyFingerprint, "web")
 	}
-	return fmt.Errorf("no project MCP server named %s", name)
+	return fmt.Errorf("%w named %s", ErrNoServer, name)
 }

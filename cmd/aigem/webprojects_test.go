@@ -11,8 +11,11 @@ import (
 
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/llm"
+	"github.com/gigovich/aigem/internal/pathgrant"
 	"github.com/gigovich/aigem/internal/pathutil"
 	"github.com/gigovich/aigem/internal/runner"
+	"github.com/gigovich/aigem/internal/store"
+	"github.com/gigovich/aigem/internal/trust"
 	"github.com/gigovich/aigem/internal/web"
 )
 
@@ -381,5 +384,124 @@ func TestAddProjectCanInitAGitRepository(t *testing.T) {
 	}
 	if got := gitx.MainBranch(ctx, filepath.Join(root, "fresh")); got != "main" {
 		t.Errorf("main branch = %q, want main", got)
+	}
+}
+
+func settingsBackend(t *testing.T) (*webBackend, string, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := testRoot(t, "app/.git")
+	dir := filepath.Join(root, "app")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := newWebBackend(webBackendConfig{
+		root: root, projects: testProjects(t, nil),
+		activity: store.NewLog[web.Activity](filepath.Join(t.TempDir(), "activity.jsonl")),
+	})
+	added, err := b.AddProject(context.Background(), web.NewProject{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, added.ID, dir
+}
+
+func writeProjectHooks(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, ".aigem", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hooks := `{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","command":"true"}]}]}}`
+	if err := os.WriteFile(path, []byte(hooks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func activityKinds(t *testing.T, b *webBackend) []string {
+	t.Helper()
+	feed, err := b.Activity(context.Background(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, a := range feed {
+		kinds = append(kinds, a.Kind+":"+a.Text)
+	}
+	return kinds
+}
+
+func TestUpdateProjectRename(t *testing.T) {
+	b, id, _ := settingsBackend(t)
+	name := "Renamed"
+	got, err := b.UpdateProject(context.Background(), id, web.ProjectPatch{Name: &name})
+	if err != nil || got.Name != "Renamed" {
+		t.Fatalf("rename = %+v, %v", got, err)
+	}
+	if kinds := activityKinds(t, b); !contains(kinds, "project.renamed:Renamed project app to Renamed") {
+		t.Errorf("activity = %v, want the rename", kinds)
+	}
+}
+
+func TestApproveHooksReloads(t *testing.T) {
+	b, id, dir := settingsBackend(t)
+	writeProjectHooks(t, dir)
+	ctx := context.Background()
+	before, err := b.envFor(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := b.ProjectTrust(ctx, id)
+	if err != nil || tr.Hooks == nil || tr.Hooks.State != "pending" || len(tr.Hooks.Hooks["PreToolUse"]) != 1 {
+		t.Fatalf("trust = %+v, %v", tr, err)
+	}
+	res, err := b.ApproveHooks(ctx, id, web.TrustApproval{Fingerprint: tr.Hooks.Fingerprint})
+	if err != nil || res.OpenRuns != 0 {
+		t.Fatalf("approve = %+v, %v", res, err)
+	}
+	if tr, _ = b.ProjectTrust(ctx, id); tr.Hooks.State != "allowed" {
+		t.Errorf("state = %s, want allowed", tr.Hooks.State)
+	}
+	after, err := b.envFor(ctx, id)
+	if err != nil || after == before {
+		t.Errorf("env after approval = %p, %v; want a new one", after, err)
+	}
+	if kinds := activityKinds(t, b); !contains(kinds, "project.trusted:Approved hooks for app") {
+		t.Errorf("activity = %v, want the approval", kinds)
+	}
+}
+
+func TestApproveHooksChanged(t *testing.T) {
+	b, id, dir := settingsBackend(t)
+	writeProjectHooks(t, dir)
+	_, err := b.ApproveHooks(context.Background(), id, web.TrustApproval{Fingerprint: "stale"})
+	var refusal *web.Refusal
+	if !errors.As(err, &refusal) || err.Error() != trust.ErrChanged.Error() {
+		t.Errorf("a stale fingerprint = %v, want a refusal saying %q", err, trust.ErrChanged)
+	}
+	_, err = b.ApproveMCP(context.Background(), id, "nope", web.TrustApproval{Fingerprint: "x"})
+	if !errors.As(err, &refusal) {
+		t.Errorf("an unknown MCP server = %v, want a refusal", err)
+	}
+}
+
+func TestForgetPathGrantOutsideProject(t *testing.T) {
+	b, id, dir := settingsBackend(t)
+	data := t.TempDir()
+	if err := pathgrant.Add(dir, data); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, err := b.ForgetPathGrants(ctx, id, web.ForgetPaths{Root: "../x", Dir: data})
+	var refusal *web.Refusal
+	if !errors.As(err, &refusal) {
+		t.Errorf("a root outside the project = %v, want a refusal", err)
+	}
+	grants, err := b.PathGrants(ctx, id)
+	if err != nil || len(grants) != 1 || grants[0].Root != "." {
+		t.Fatalf("grants = %+v, %v; want the one grant kept", grants, err)
+	}
+	if n, err := b.ForgetPathGrants(ctx, id, web.ForgetPaths{Root: ".", Dir: grants[0].Dir}); err != nil || n != 1 {
+		t.Errorf("forget = %d, %v; want 1", n, err)
 	}
 }

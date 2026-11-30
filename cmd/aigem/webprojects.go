@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +13,12 @@ import (
 	"time"
 
 	"github.com/gigovich/aigem/internal/gitx"
+	"github.com/gigovich/aigem/internal/hooks"
+	"github.com/gigovich/aigem/internal/mcp"
+	"github.com/gigovich/aigem/internal/pathgrant"
 	"github.com/gigovich/aigem/internal/pathutil"
 	"github.com/gigovich/aigem/internal/runner"
+	"github.com/gigovich/aigem/internal/trust"
 	"github.com/gigovich/aigem/internal/web"
 )
 
@@ -77,11 +82,161 @@ func (b *webBackend) UpdateProject(_ context.Context, id string, req web.Project
 	if b.projects == nil {
 		return web.Project{}, web.ErrUnavailable
 	}
+	if req.Name != nil {
+		old, err := b.projects.Get(id)
+		if err != nil {
+			return web.Project{}, webProjectError(err)
+		}
+		v, err := b.projects.Rename(id, *req.Name)
+		if err != nil {
+			return web.Project{}, webProjectError(err)
+		}
+		b.recordActivity(web.Activity{Kind: "project.renamed", Text: "Renamed project " + old.Name + " to " + v.Name})
+	}
 	v, err := b.projects.SetDispatch(id, req.Slots, req.Paused, req.Shell)
 	if err != nil {
 		return web.Project{}, webProjectError(err)
 	}
 	return webProject(v), nil
+}
+
+func (b *webBackend) projectView(id string) (runner.ProjectView, error) {
+	if b.projects == nil {
+		return runner.ProjectView{}, web.ErrUnavailable
+	}
+	v, err := b.projects.Get(id)
+	if err != nil {
+		return runner.ProjectView{}, webProjectError(err)
+	}
+	return v, nil
+}
+
+func (b *webBackend) ProjectTrust(_ context.Context, id string) (web.ProjectTrust, error) {
+	v, err := b.projectView(id)
+	if err != nil {
+		return web.ProjectTrust{}, err
+	}
+	insp, err := hooks.Inspect(v.Dir)
+	if err != nil {
+		return web.ProjectTrust{}, err
+	}
+	var out web.ProjectTrust
+	if insp.Fingerprint != "" {
+		out.Hooks = &web.HookTrust{
+			Hooks: webHooks(insp.Hooks), Disabled: insp.Disabled,
+			Fingerprint: insp.Fingerprint, State: string(insp.State),
+		}
+	}
+	servers, warns := mcp.ProjectServers(v.Dir)
+	for _, w := range warns {
+		slog.Warn("a project MCP server could not be inspected", "project", id, "err", w)
+	}
+	for _, s := range servers {
+		c := s.Config
+		out.MCP = append(out.MCP, web.MCPTrust{
+			Name: s.Name, Transport: s.Transport, Command: c.Command, Args: c.Args, Env: c.Env, URL: c.URL,
+			Headers: c.Headers, AutoApprove: c.AutoApprove, Fingerprint: s.Fingerprint, State: string(s.State),
+			PolicyFingerprint: s.PolicyFingerprint, PolicyState: string(s.PolicyState),
+		})
+	}
+	return out, nil
+}
+
+func webHooks(in map[string][]hooks.Matcher) map[string][]web.HookMatcher {
+	out := make(map[string][]web.HookMatcher, len(in))
+	for event, matchers := range in {
+		for _, m := range matchers {
+			wm := web.HookMatcher{Matcher: m.Matcher}
+			for _, h := range m.Hooks {
+				wm.Hooks = append(wm.Hooks, web.HookDef{
+					Type: h.Type, Command: h.Command, Args: h.Args, Shell: h.Shell, Timeout: h.Timeout,
+				})
+			}
+			out[event] = append(out[event], wm)
+		}
+	}
+	return out
+}
+
+func (b *webBackend) ApproveHooks(_ context.Context, id string, req web.TrustApproval) (web.TrustResult, error) {
+	return b.approveTrust(id, "Approved hooks for ", func(dir string) error {
+		return hooks.Approve(dir, req.Fingerprint)
+	})
+}
+
+func (b *webBackend) ApproveMCP(_ context.Context, id, server string, req web.TrustApproval) (
+	web.TrustResult, error,
+) {
+	return b.approveTrust(id, "Approved MCP server "+server+" for ", func(dir string) error {
+		return mcp.ApproveServer(dir, server, req.Fingerprint, req.Policy)
+	})
+}
+
+// approveTrust approves through approve, then reloads the project so its next run sees the decision.
+func (b *webBackend) approveTrust(id, what string, approve func(dir string) error) (web.TrustResult, error) {
+	v, err := b.projectView(id)
+	if err != nil {
+		return web.TrustResult{}, err
+	}
+	if err := approve(v.Dir); err != nil {
+		if errors.Is(err, trust.ErrChanged) || errors.Is(err, mcp.ErrNoServer) {
+			return web.TrustResult{}, web.Refuse(err)
+		}
+		return web.TrustResult{}, err
+	}
+	open, err := b.projects.Reload(id)
+	if err != nil {
+		return web.TrustResult{}, webProjectError(err)
+	}
+	b.recordActivity(web.Activity{Kind: "project.trusted", Text: what + v.Name})
+	return web.TrustResult{OpenRuns: open}, nil
+}
+
+func (b *webBackend) PathGrants(_ context.Context, id string) ([]web.PathGrant, error) {
+	v, err := b.projectView(id)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := pathutil.Canonical(v.Dir)
+	if err != nil {
+		return nil, web.Refuse(err)
+	}
+	grants, err := pathgrant.ListUnder(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]web.PathGrant, 0, len(grants))
+	for _, g := range grants {
+		root, err := filepath.Rel(dir, g.Project)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, web.PathGrant{Root: filepath.ToSlash(root), Dir: g.Dir, GrantedAt: g.GrantedAt})
+	}
+	return out, nil
+}
+
+func (b *webBackend) ForgetPathGrants(_ context.Context, id string, req web.ForgetPaths) (int, error) {
+	v, err := b.projectView(id)
+	if err != nil {
+		return 0, err
+	}
+	if req.All {
+		return pathgrant.ForgetUnder(v.Dir)
+	}
+	dir, err := pathutil.Canonical(v.Dir)
+	if err != nil {
+		return 0, web.Refuse(err)
+	}
+	root, err := pathutil.Canonical(filepath.Join(dir, filepath.FromSlash(req.Root)))
+	if err != nil || !pathutil.Within(dir, root) {
+		return 0, web.Refuse(fmt.Errorf("%s is not inside the project", req.Root))
+	}
+	ok, err := pathgrant.Forget(root, req.Dir)
+	if err != nil || !ok {
+		return 0, err
+	}
+	return 1, nil
 }
 
 func (b *webBackend) ProjectRepos(ctx context.Context, id string) ([]web.Repository, error) {

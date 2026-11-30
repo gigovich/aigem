@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -275,6 +276,9 @@ func (b *projectsBackend) UpdateProject(_ context.Context, id string, req Projec
 		if req.Paused != nil {
 			b.projects[i].Paused = *req.Paused
 		}
+		if req.Name != nil {
+			b.projects[i].Name = *req.Name
+		}
 		return b.projects[i], nil
 	}
 	return Project{}, ErrNoProject
@@ -305,12 +309,108 @@ func TestUpdatingAProjectAnswersForEachState(t *testing.T) {
 		!strings.Contains(readBody(t, res), "slots must be between 0 and 8") {
 		t.Errorf("slots 9 = %d, want 400 with the sentence", res.StatusCode)
 	}
-	if res := api(t, srv, http.MethodPatch, "/api/projects/PRJ-1", `{"name":"x"}`); res.StatusCode !=
+	if res := api(t, srv, http.MethodPatch, "/api/projects/PRJ-1", `{"color":"x"}`); res.StatusCode !=
 		http.StatusBadRequest {
 		t.Errorf("an unknown field = %d, want 400", res.StatusCode)
 	}
 	if res := api(t, srv, http.MethodPatch, "/api/projects/PRJ-9", `{"slots":1}`); res.StatusCode !=
 		http.StatusNotFound {
 		t.Errorf("an unknown project = %d, want 404", res.StatusCode)
+	}
+}
+
+func (b *projectsBackend) ProjectTrust(_ context.Context, id string) (ProjectTrust, error) {
+	b.asked("projecttrust:" + id)
+	return ProjectTrust{
+		Hooks: &HookTrust{Fingerprint: "h1", State: "pending"},
+		MCP:   []MCPTrust{{Name: "srv", Transport: "stdio", Fingerprint: "m1", State: "pending"}},
+	}, nil
+}
+
+func (b *projectsBackend) ApproveHooks(_ context.Context, id string, req TrustApproval) (TrustResult, error) {
+	b.asked("hooks:" + id + ":" + req.Fingerprint)
+	if req.Fingerprint == "stale" {
+		return TrustResult{}, Refuse(errors.New("the definitions changed"))
+	}
+	return TrustResult{OpenRuns: 1}, nil
+}
+
+func (b *projectsBackend) ApproveMCP(_ context.Context, id, server string, req TrustApproval) (TrustResult, error) {
+	b.asked("mcp:" + id + ":" + server + ":" + req.Fingerprint + ":" + req.Policy)
+	return TrustResult{OpenRuns: 2}, nil
+}
+
+func (b *projectsBackend) PathGrants(_ context.Context, id string) ([]PathGrant, error) {
+	b.asked("paths:" + id)
+	return []PathGrant{{Root: ".", Dir: "/data"}}, nil
+}
+
+func (b *projectsBackend) ForgetPathGrants(_ context.Context, id string, req ForgetPaths) (int, error) {
+	b.asked(fmt.Sprintf("forget:%s:%s:%s:%v", id, req.Root, req.Dir, req.All))
+	return 3, nil
+}
+
+func TestRenamingAProjectReachesTheBackend(t *testing.T) {
+	srv, _ := newProjectsServer(t)
+	api(t, srv, http.MethodPost, "/api/projects", `{"dir":"/home/dev/thing"}`)
+	res := api(t, srv, http.MethodPatch, "/api/projects/PRJ-1", `{"name":"X"}`)
+	if got := decode[Project](t, res); got.Name != "X" {
+		t.Errorf("renamed = %+v, want X", got)
+	}
+}
+
+func TestTheTrustAndPathRoutesCarryTheirArguments(t *testing.T) {
+	srv, b := newProjectsServer(t)
+	tr := decode[ProjectTrust](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/trust", ""))
+	if tr.Hooks == nil || tr.Hooks.Fingerprint != "h1" || len(tr.MCP) != 1 || tr.MCP[0].Name != "srv" {
+		t.Errorf("trust = %+v", tr)
+	}
+	res := api(t, srv, http.MethodPost, "/api/projects/PRJ-1/trust/hooks", `{"fingerprint":"h1"}`)
+	if got := decode[TrustResult](t, res); got.OpenRuns != 1 {
+		t.Errorf("hooks = %+v", got)
+	}
+	res = api(t, srv, http.MethodPost, "/api/projects/PRJ-1/trust/mcp/srv", `{"fingerprint":"m1","policy":"p1"}`)
+	if got := decode[TrustResult](t, res); got.OpenRuns != 2 {
+		t.Errorf("mcp = %+v", got)
+	}
+	grants := decode[[]PathGrant](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/paths", ""))
+	if len(grants) != 1 || grants[0].Root != "." || grants[0].Dir != "/data" {
+		t.Errorf("grants = %+v", grants)
+	}
+	res = api(t, srv, http.MethodDelete, "/api/projects/PRJ-1/paths", `{"root":"sub","dir":"/data"}`)
+	if got := decode[map[string]int](t, res); got["forgotten"] != 3 {
+		t.Errorf("forget = %+v", got)
+	}
+	api(t, srv, http.MethodDelete, "/api/projects/PRJ-1/paths", `{"all":true}`)
+	want := []string{
+		"projecttrust:PRJ-1", "hooks:PRJ-1:h1", "mcp:PRJ-1:srv:m1:p1", "paths:PRJ-1",
+		"forget:PRJ-1:sub:/data:false", "forget:PRJ-1:::true",
+	}
+	b.mu.Lock()
+	got := append([]string(nil), b.askedFor...)
+	b.mu.Unlock()
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("the seam was asked %v, want %v", got, want)
+	}
+}
+
+func TestTheTrustAndPathRoutesRefuseBadRequests(t *testing.T) {
+	srv, b := newProjectsServer(t)
+	for _, c := range []struct{ method, path, body, want string }{
+		{http.MethodPost, "/api/projects/PRJ-1/trust/hooks", `{}`, "fingerprint is required"},
+		{http.MethodPost, "/api/projects/PRJ-1/trust/mcp/srv", `{"policy":"p"}`, "fingerprint is required"},
+		{http.MethodPost, "/api/projects/PRJ-1/trust/hooks", `{"fingerprint":"stale"}`, "the definitions changed"},
+		{http.MethodDelete, "/api/projects/PRJ-1/paths", `{"root":"."}`, "dir or all is required"},
+	} {
+		res := api(t, srv, c.method, c.path, c.body)
+		if body := readBody(t, res); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, c.want) {
+			t.Errorf("%s %s %s = %d %q, want 400 with %q", c.method, c.path, c.body, res.StatusCode, body, c.want)
+		}
+	}
+	b.mu.Lock()
+	got := append([]string(nil), b.askedFor...)
+	b.mu.Unlock()
+	if strings.Join(got, " ") != "hooks:PRJ-1:stale" {
+		t.Errorf("the seam was asked %v, want only the stale approval", got)
 	}
 }
