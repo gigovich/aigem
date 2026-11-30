@@ -65,7 +65,7 @@ export function Sidebar({ route, onNewProject }: Props) {
           navigate({ screen: item.screen })
           setNav(false)
         }}
-        className={`flex h-6.5 min-w-0 flex-1 items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
+        className={`flex h-6.5 w-full items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
           active ? 'bg-s0 font-medium text-fg' : 'text-fg-muted'
         }`}
       >
@@ -121,7 +121,7 @@ export function Sidebar({ route, onNewProject }: Props) {
                       selectProject(p.id)
                       setNav(false)
                     }}
-                    className={`flex h-6.5 w-full items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
+                    className={`flex h-6.5 min-w-0 flex-1 items-center gap-2 rounded-[0.3125rem] px-2 text-left hover:bg-s0 ${
                       active ? 'bg-s0 font-medium text-fg' : 'text-fg-muted'
                     }`}
                   >
@@ -142,8 +142,8 @@ export function Sidebar({ route, onNewProject }: Props) {
                   </button>
                   <button
                     type="button"
-                    aria-label="Project settings"
-                    title="Project settings"
+                    aria-label={`Settings for ${p.name}`}
+                    title={`Settings for ${p.name}`}
                     onClick={() => {
                       navigate({ screen: 'settings', id: p.id })
                       setNav(false)

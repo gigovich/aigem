@@ -17,10 +17,10 @@ test('the sidebar lists the projects and remembers the chosen one', async () => 
   const user = userEvent.setup()
   const h = await mountApp({ projects: PROJECTS })
   const list = await screen.findByRole('list', { name: 'Projects' })
-  expect(within(list).getByRole('button', { name: /aigem/ })).toHaveAttribute('aria-current', 'true')
+  expect(within(list).getByRole('button', { name: /^aigem/ })).toHaveAttribute('aria-current', 'true')
 
-  await user.click(within(list).getByRole('button', { name: /work/ }))
-  expect(within(list).getByRole('button', { name: /work/ })).toHaveAttribute('aria-current', 'true')
+  await user.click(within(list).getByRole('button', { name: /^work/ }))
+  expect(within(list).getByRole('button', { name: /^work/ })).toHaveAttribute('aria-current', 'true')
   expect(window.localStorage.getItem('aigem.project')).toBe('PRJ-1')
   await waitFor(() => expect(h.paths).toContain('/api/skills?project=PRJ-1'))
 })
@@ -28,7 +28,7 @@ test('the sidebar lists the projects and remembers the chosen one', async () => 
 test('a project whose environment failed to load says so', async () => {
   await mountApp({ projects: [HOME_PROJECT, { ...WORK, loadError: 'hook exited 1' }] })
   const list = await screen.findByRole('list', { name: 'Projects' })
-  const row = within(list).getByRole('button', { name: /work/ })
+  const row = within(list).getByRole('button', { name: /^work/ })
   expect(row).toHaveTextContent('failed to load')
   expect(row).toHaveAttribute('title', 'hook exited 1')
 })
@@ -60,7 +60,7 @@ test('a project.updated frame that drops the selection rereads its catalogues', 
     },
   })
   const list = await screen.findByRole('list', { name: 'Projects' })
-  await user.click(within(list).getByRole('button', { name: /work/ }))
+  await user.click(within(list).getByRole('button', { name: /^work/ }))
   await waitFor(() => expect(h.paths).toContain('/api/skills?project=PRJ-1'))
   const homeSkillReads = () => h.paths.filter((p) => p === '/api/skills?project=PRJ-0').length
   const before = homeSkillReads()
@@ -68,7 +68,7 @@ test('a project.updated frame that drops the selection rereads its catalogues', 
   h.publish('project.updated', 2, { ...WORK })
   await waitFor(() => expect(homeSkillReads()).toBe(before + 1))
   await waitFor(() =>
-    expect(within(list).getByRole('button', { name: /aigem/ })).toHaveAttribute('aria-current', 'true'),
+    expect(within(list).getByRole('button', { name: /^aigem/ })).toHaveAttribute('aria-current', 'true'),
   )
 })
 
@@ -170,7 +170,7 @@ test('/projects/{id} selects the project and lands on the sessions', async () =>
   await mountApp({ projects: PROJECTS, path: '/projects/PRJ-1' })
   await waitFor(() => expect(window.location.pathname).toBe('/chat'))
   const list = await screen.findByRole('list', { name: 'Projects' })
-  expect(within(list).getByRole('button', { name: /work/ })).toHaveAttribute('aria-current', 'true')
+  expect(within(list).getByRole('button', { name: /^work/ })).toHaveAttribute('aria-current', 'true')
 })
 
 test('without the projects feature the sidebar offers nothing to add', async () => {
@@ -193,7 +193,7 @@ test('the session list shows the current project, and "All projects" widens it',
 
   await user.click(screen.getByRole('button', { name: 'All projects' }))
   const projects = screen.getByRole('list', { name: 'Projects' })
-  await user.click(within(projects).getByRole('button', { name: /work/ }))
+  await user.click(within(projects).getByRole('button', { name: /^work/ }))
   expect(within(list).getByText('Theirs')).toBeInTheDocument()
   expect(within(list).queryByText('Rotate the signing keys')).not.toBeInTheDocument()
 })
@@ -208,7 +208,7 @@ test('a new session opens in the chosen project', async () => {
     },
   })
   const projects = await screen.findByRole('list', { name: 'Projects' })
-  await user.click(within(projects).getByRole('button', { name: /work/ }))
+  await user.click(within(projects).getByRole('button', { name: /^work/ }))
   await user.click(screen.getByRole('button', { name: 'New session' }))
   await waitFor(() =>
     expect(h.sent.find((r) => r.path === '/api/runs')?.body).toBe('{"projectId":"PRJ-1"}'),
@@ -240,7 +240,7 @@ test('the skills screen reads and trusts the chosen project', async () => {
     },
   })
   const projects = await screen.findByRole('list', { name: 'Projects' })
-  await user.click(within(projects).getByRole('button', { name: /work/ }))
+  await user.click(within(projects).getByRole('button', { name: /^work/ }))
   act(() => navigate({ screen: 'skills' }))
   await waitFor(() => expect(h.paths).toContain('/api/skills/review?project=PRJ-1'))
 
@@ -268,7 +268,7 @@ test('the worktrees screen lists the repositories of the chosen project', async 
   })
   act(() => navigate({ screen: 'repos' }))
   const projects = await screen.findByRole('list', { name: 'Projects' })
-  await user.click(within(projects).getByRole('button', { name: /work/ }))
+  await user.click(within(projects).getByRole('button', { name: /^work/ }))
   const grid = await screen.findByRole('grid', { name: 'Repositories' })
   expect(within(grid).getByText('work (the project itself)')).toBeInTheDocument()
   expect(within(grid).getByText('api')).toBeInTheDocument()
@@ -298,7 +298,7 @@ test('the worktrees screen lists the aigem branches and discards one after askin
     },
   })
   act(() => navigate({ screen: 'repos' }))
-  await user.click(within(await screen.findByRole('list', { name: 'Projects' })).getByRole('button', { name: /work/ }))
+  await user.click(within(await screen.findByRole('list', { name: 'Projects' })).getByRole('button', { name: /^work/ }))
 
   const grid = await screen.findByRole('grid', { name: 'Worktrees' })
   expect(await within(grid).findByText('aigem/TCK-4')).toBeInTheDocument()
@@ -344,7 +344,7 @@ test('the settings screen renames the project', async () => {
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(h.sent.find((r) => r.method === 'PATCH')?.body).toBe('{"name":"New"}'))
   const list = screen.getByRole('list', { name: 'Projects' })
-  expect(await within(list).findByRole('button', { name: /New/ })).toBeInTheDocument()
+  expect(await within(list).findByRole('button', { name: /^New/ })).toBeInTheDocument()
 })
 
 test('the settings screen removes the project and leaves the page', async () => {
@@ -390,7 +390,28 @@ test('the gear on a sidebar row opens that project settings', async () => {
   const user = userEvent.setup()
   await mountApp({ projects: PROJECTS })
   const list = await screen.findByRole('list', { name: 'Projects' })
-  const row = within(list).getByRole('button', { name: /work/ }).closest('li') as HTMLElement
-  await user.click(within(row).getByRole('button', { name: 'Project settings' }))
+  const row = within(list).getByRole('button', { name: /^work/ }).closest('li') as HTMLElement
+  await user.click(within(row).getByRole('button', { name: 'Settings for work' }))
   expect(window.location.pathname).toBe('/settings/PRJ-1')
+})
+
+test('removing the last project leaves the settings and offers the first-project form', async () => {
+  const user = userEvent.setup()
+  let listed: Project[] = [WORK]
+  await mountApp({
+    projects: [WORK],
+    path: '/settings/PRJ-1',
+    routes: {
+      '/api/projects': () => new Response(JSON.stringify(listed), { status: 200 }),
+      'DELETE /api/projects/PRJ-1': () => {
+        listed = []
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+  await user.click(await screen.findByRole('button', { name: 'Remove project' }))
+  const dialog = await screen.findByRole('dialog', { name: /Remove work/ })
+  await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+  expect(await screen.findByRole('heading', { name: 'Add your first project' })).toBeInTheDocument()
+  expect(window.location.pathname).not.toMatch(/^\/settings/)
 })
