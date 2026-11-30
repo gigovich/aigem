@@ -280,8 +280,8 @@ func (p *Projects) saveLocked() error {
 	return nil
 }
 
-// Env is the project's environment, loaded on first use and kept for the
-// daemon's life.
+// Env is the project's environment, loaded on first use and kept until
+// Reload or Remove.
 func (p *Projects) Env(ctx context.Context, id string) (*Env, error) {
 	env, _, err := p.open(ctx, id, false)
 	return env, err
@@ -351,8 +351,7 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 			// A panic in the load would otherwise leave loading set and done
 			// never closed, wedging the project for the daemon's life. The
 			// normal path does the same handoff below, in the one critical
-			// section that also decides the abandoned answer, so that a waiter
-			// never sees loading == nil and env == nil at once.
+			// section that also decides the answer waiters will see.
 			defer func() {
 				if r := recover(); r != nil {
 					p.mu.Lock()
@@ -449,10 +448,11 @@ func (p *Projects) Reload(id string) (open int, err error) {
 	pr.env = nil
 	pr.loadErr = ""
 	pr.gen++
-	open = pr.envRefs[old]
+	open = pr.refs
+	held := pr.envRefs[old] > 0
 	v := p.viewLocked(pr)
 	p.mu.Unlock()
-	if open == 0 && old != nil {
+	if !held && old != nil {
 		old.Close()
 	}
 	p.notify(v)

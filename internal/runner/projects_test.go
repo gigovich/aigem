@@ -755,13 +755,23 @@ func TestReloadDetachesWhileRetained(t *testing.T) {
 	p := newLoadingProjects(t, l, nil)
 	addProject(t, p, t.TempDir(), "")
 	a, b, releaseA, releaseB := retainReloadRetain(t, p)
-	defer releaseB()
 	releaseA()
 	if _, err := a.NewTools(); err == nil {
 		t.Error("the detached environment is still open after its last release")
 	}
 	if _, err := b.NewTools(); err != nil {
 		t.Errorf("the current environment was closed: %v", err)
+	}
+	releaseB()
+
+	_, releaseC, err := p.Retain(context.Background(), "PRJ-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseC()
+	p.Reload("PRJ-1")
+	if n, err := p.Reload("PRJ-1"); n != 1 || err != nil {
+		t.Errorf("a second Reload = %d, %v, want 1: a run still holds the first detached environment", n, err)
 	}
 }
 
