@@ -394,7 +394,7 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
                 role="region"
                 aria-live="assertive"
                 aria-label="Approval"
-                className="flex-none px-4.5"
+                className="max-h-[60dvh] min-h-0 flex-none overflow-y-auto px-4.5"
               >
                 {pending && (
                   <div className="max-w-[84ch] pb-2">

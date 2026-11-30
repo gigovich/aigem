@@ -102,7 +102,7 @@ export function ApprovalCard({ approval, onDecide, disabled = false }: Props) {
         </>
       )}
 
-      <div className="mt-2.75 flex flex-wrap items-center gap-2">
+      <div className="sticky bottom-0 mt-2.75 flex flex-wrap items-center gap-2 bg-bg py-1">
         <span className="font-mono text-[0.71875rem] break-all text-fg-subtle">
           {approval.kind === 'path'
             ? readable(approval.tool)

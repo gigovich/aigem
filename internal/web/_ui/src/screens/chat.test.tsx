@@ -153,6 +153,8 @@ test('shows the whole command being approved, and says how long it is', async ()
   const card = await screen.findByRole('group', { name: 'Approval required' })
   expect(card).toHaveTextContent('line 39')
   expect(card).toHaveTextContent(/40 lines, \d+ characters — read all of it/)
+  expect(screen.getByRole('region', { name: 'Approval' })).toHaveClass('overflow-y-auto')
+  expect(within(card).getByRole('button', { name: 'Approve & run' }).closest('.sticky')).not.toBeNull()
 })
 
 // The same hiding trick rotated ninety degrees: a shell command needs no
