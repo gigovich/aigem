@@ -794,3 +794,50 @@ func TestCloseClosesDetachedEnvironments(t *testing.T) {
 	}
 	releaseA()
 }
+
+func TestReloadDuringLoadDiscardsStaleEnv(t *testing.T) {
+	l := &loader{gate: make(chan struct{}), arrived: make(chan struct{}, 2)}
+	var mu sync.Mutex
+	var built []*runner.Env
+	load := l.load()
+	record := func(ctx context.Context, dir string) (*runner.Env, error) {
+		env, err := load(ctx, dir)
+		mu.Lock()
+		built = append(built, env)
+		mu.Unlock()
+		return env, err
+	}
+	p, err := runner.NewProjects(runner.ProjectsConfig{LoadEnv: record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	addProject(t, p, t.TempDir(), "")
+
+	got := make(chan *runner.Env)
+	go func() {
+		env, err := p.Env(context.Background(), "PRJ-1")
+		if err != nil {
+			t.Error(err)
+		}
+		got <- env
+	}()
+	<-l.arrived
+	if n, err := p.Reload("PRJ-1"); n != 0 || err != nil {
+		t.Fatalf("Reload = %d, %v, want 0, nil", n, err)
+	}
+	close(l.gate)
+	env := <-got
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(built) != 2 || env != built[1] {
+		t.Fatalf("built %d environments and got %p, want the second of two", len(built), env)
+	}
+	if _, err := built[0].NewTools(); err == nil {
+		t.Error("the environment loaded before Reload is still open")
+	}
+	if _, err := env.NewTools(); err != nil {
+		t.Errorf("the fresh environment is closed: %v", err)
+	}
+}

@@ -85,6 +85,7 @@ type project struct {
 	loading chan struct{}
 	refs    int
 	envRefs map[*Env]int
+	gen     int
 }
 
 func NewProjects(cfg ProjectsConfig) (*Projects, error) {
@@ -340,7 +341,7 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 		}
 		done := make(chan struct{})
 		pr.loading = done
-		dir, name := pr.rec.Dir, pr.rec.Name
+		dir, name, gen := pr.rec.Dir, pr.rec.Name, pr.gen
 		p.mu.Unlock()
 
 		// The load outlives the request that started it: a second caller is
@@ -379,6 +380,13 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 				return nil, func() {}, ErrProjectsClosed
 			}
 			return nil, func() {}, ErrNoProject
+		}
+		if pr.gen != gen {
+			p.mu.Unlock()
+			if env != nil {
+				env.Close()
+			}
+			continue
 		}
 		if err != nil {
 			pr.loadErr = err.Error()
@@ -440,6 +448,7 @@ func (p *Projects) Reload(id string) (open int, err error) {
 	old := pr.env
 	pr.env = nil
 	pr.loadErr = ""
+	pr.gen++
 	open = pr.envRefs[old]
 	v := p.viewLocked(pr)
 	p.mu.Unlock()
