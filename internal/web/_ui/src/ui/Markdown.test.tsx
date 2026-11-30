@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { Markdown } from './Markdown'
 
-test('renders the subset the skill bodies use', () => {
+test('renders basic markdown', () => {
   const { container } = render(
     <Markdown source={'# Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```\nrun me\n```'} />,
   )
@@ -70,7 +70,8 @@ test('an unterminated code fence still terminates', () => {
 // closing paren as the address swallows the sentence after it.
 test('a link stops at whitespace rather than eating the sentence', () => {
   const { container } = render(<Markdown source="[a](https://example.test/x and more text)" />)
-  expect(container.querySelector('a')).toBeNull()
+  const links = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+  expect(links).toEqual(['https://example.test/x'])
   expect(container.textContent).toContain('and more text')
 })
 
@@ -78,4 +79,50 @@ test('a link stops at whitespace rather than eating the sentence', () => {
 test('a fragment link is followed', () => {
   const { container } = render(<Markdown source="[top](#top)" />)
   expect(container.querySelector('a')).toHaveAttribute('href', '#top')
+})
+
+test('renders tables, numbered and nested lists, quotes, task lists and strike', () => {
+  const { container } = render(
+    <Markdown
+      source={
+        '| Check | Result |\n|---|---|\n| Browser | **Pass** |\n\n' +
+        '1. first\n2. second\n   - nested\n\n> quoted\n\n- [x] done\n- [ ] todo\n\n~~gone~~\n\n---\n\n#### Four'
+      }
+    />,
+  )
+  expect(screen.getByRole('table')).toBeInTheDocument()
+  expect(screen.getByRole('cell', { name: 'Pass' })).toBeInTheDocument()
+  expect(container.querySelector('ol')).toHaveTextContent('first')
+  expect(container.querySelector('ol ul li')).toHaveTextContent('nested')
+  expect(container.querySelector('blockquote')).toHaveTextContent('quoted')
+  expect(container.querySelectorAll('input[type=checkbox]')).toHaveLength(2)
+  expect(container.querySelector('del')).toHaveTextContent('gone')
+  expect(container.querySelector('hr')).not.toBeNull()
+  expect(screen.getByRole('heading', { level: 4, name: 'Four' })).toBeInTheDocument()
+})
+
+test('an image is named, never fetched', () => {
+  const { container } = render(<Markdown source="![tracker](https://evil.example/p.png)" />)
+  expect(container.querySelector('img')).toBeNull()
+  expect(container.textContent).toBe('[image: tracker]')
+})
+
+test('inline keeps one line of spans and drops blocks', () => {
+  const { container } = render(<Markdown inline source={'**TCK-2 is blocked.** See `log`.\n\n# Not a heading'} />)
+  expect(container.querySelector('strong')).toHaveTextContent('TCK-2 is blocked.')
+  expect(container.querySelector('code')).toHaveTextContent('log')
+  expect(container.querySelector('h1, p, div')).toBeNull()
+})
+
+test('inline shows a link as its label, since its rows are often buttons', () => {
+  const { container } = render(<Markdown inline source="see [the log](https://example.test/log)" />)
+  expect(container.querySelector('a')).toBeNull()
+  expect(container.textContent).toBe('see the log')
+})
+
+test('text too long to parse safely is shown as it is', () => {
+  const source = `**x** ${'*a'.repeat(15_000)}`
+  const { container } = render(<Markdown source={source} />)
+  expect(container.querySelector('strong')).toBeNull()
+  expect(container.textContent).toBe(source)
 })

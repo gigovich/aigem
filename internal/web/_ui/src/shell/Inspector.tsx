@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { FieldList } from '@/ui/FieldList'
+import { Markdown } from '@/ui/Markdown'
 import { ProgressBar } from '@/ui/ProgressBar'
 import { Rows } from '@/ui/Rows'
 import { StatusChip } from '@/ui/StatusChip'
@@ -49,7 +50,7 @@ export function Inspector({ content }: { content: InspectorContent }) {
 
       <div className="p-3">
         <h2 className="m-0 text-[0.875rem] font-semibold tracking-[-0.01em] text-pretty">
-          {content.title}
+          {typeof content.title === 'string' ? <Markdown inline source={content.title} /> : content.title}
         </h2>
         {content.status && <StatusChip status={content.status} className="mt-1.5" />}
       </div>

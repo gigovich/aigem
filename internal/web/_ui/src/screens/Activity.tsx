@@ -6,6 +6,7 @@ import { reveal, useApp } from '@/state/app'
 import { usePublishInspector } from '@/state/inspector'
 import { EmptyState } from '@/ui/EmptyState'
 import { FilterInput } from '@/ui/FilterInput'
+import { Markdown } from '@/ui/Markdown'
 
 /** The glyph and colour for one feed entry, by the kind the daemon wrote. */
 function mark(kind: string): { glyph: string; color: string } {
@@ -99,9 +100,11 @@ export function Activity() {
                 <span aria-hidden="true" className="text-center text-[0.6875rem]" style={{ color: m.color }}>
                   {m.glyph}
                 </span>
-                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted">
-                  {a.text}
-                </span>
+                <Markdown
+                  inline
+                  source={a.text}
+                  className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted"
+                />
               </button>
               <span className="w-25 flex-none text-right">
                 {ref && (
