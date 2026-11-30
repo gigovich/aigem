@@ -438,7 +438,7 @@ func TestUpdateProjectRename(t *testing.T) {
 	if err != nil || got.Name != "Renamed" {
 		t.Fatalf("rename = %+v, %v", got, err)
 	}
-	if kinds := activityKinds(t, b); !contains(kinds, "project.renamed:Renamed project app to Renamed") {
+	if kinds := activityKinds(t, b); !contains(kinds, "project.renamed:Renamed project "+id+" to Renamed") {
 		t.Errorf("activity = %v, want the rename", kinds)
 	}
 }

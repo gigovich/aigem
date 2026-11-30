@@ -291,7 +291,9 @@ func (s *Server) handleApproveHooks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApproveMCP(w http.ResponseWriter, r *http.Request) {
-	s.approve(w, r, "approving a project's MCP server", func(b ProjectsBackend, req TrustApproval) (TrustResult, error) {
+	s.approve(w, r, "approving a project's MCP server", func(b ProjectsBackend, req TrustApproval) (
+		TrustResult, error,
+	) {
 		return b.ApproveMCP(r.Context(), r.PathValue("id"), r.PathValue("server"), req)
 	})
 }

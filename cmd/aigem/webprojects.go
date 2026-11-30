@@ -82,20 +82,15 @@ func (b *webBackend) UpdateProject(_ context.Context, id string, req web.Project
 	if b.projects == nil {
 		return web.Project{}, web.ErrUnavailable
 	}
-	if req.Name != nil {
-		old, err := b.projects.Get(id)
-		if err != nil {
-			return web.Project{}, webProjectError(err)
-		}
-		v, err := b.projects.Rename(id, *req.Name)
-		if err != nil {
-			return web.Project{}, webProjectError(err)
-		}
-		b.recordActivity(web.Activity{Kind: "project.renamed", Text: "Renamed project " + old.Name + " to " + v.Name})
-	}
 	v, err := b.projects.SetDispatch(id, req.Slots, req.Paused, req.Shell)
 	if err != nil {
 		return web.Project{}, webProjectError(err)
+	}
+	if req.Name != nil {
+		if v, err = b.projects.Rename(id, *req.Name); err != nil {
+			return web.Project{}, webProjectError(err)
+		}
+		b.recordActivity(web.Activity{Kind: "project.renamed", Text: "Renamed project " + id + " to " + v.Name})
 	}
 	return webProject(v), nil
 }
