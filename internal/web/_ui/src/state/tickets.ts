@@ -30,11 +30,26 @@ export function personMoves(status: TicketStatus): TicketStatus[] {
   return MOVES[status]
 }
 
+/** A ticket that waits for a person: blocked, or a plan in review. */
+export function needsYou(t: Ticket): boolean {
+  return t.status === 'blocked' || t.status === 'review'
+}
+
+/** The blocked subtickets of a ticket. */
+export function blockedKids(t: Ticket, tickets: Ticket[]): Ticket[] {
+  return tickets.filter((k) => k.parent === t.id && k.status === 'blocked')
+}
+
+/** The tickets that need a person, without a parent blocked only through its subtickets. */
+export function needingYou(tickets: Ticket[]): Ticket[] {
+  return tickets.filter((t) => needsYou(t) && !(t.status === 'blocked' && blockedKids(t, tickets).length > 0))
+}
+
 function shown(t: Ticket, filter: TicketFilter, needle: string): boolean {
   if (needle && !`${t.id} ${t.title}`.toLowerCase().includes(needle)) return false
   if (filter === 'active') return t.status !== 'done' && t.status !== 'closed'
   if (filter === 'ready') return t.status === 'ready'
-  if (filter === 'needs') return t.status === 'blocked' || t.status === 'review'
+  if (filter === 'needs') return needsYou(t)
   return true
 }
 

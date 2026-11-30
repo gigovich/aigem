@@ -4,7 +4,7 @@ import { ago } from '@/lib/format'
 import { format, navigate } from '@/lib/route'
 import type { Run, Ticket, TicketStatus } from '@/lib/wire'
 import { currentProject, explain, refresh, setBanner, useApp } from '@/state/app'
-import { blocks, personMoves, waitsFor } from '@/state/tickets'
+import { blockedKids, blocks, personMoves, waitsFor } from '@/state/tickets'
 import { Back } from '@/ui/Back'
 import { EmptyState } from '@/ui/EmptyState'
 import { Markdown } from '@/ui/Markdown'
@@ -24,6 +24,46 @@ const MOVE_LABEL: Record<TicketStatus, string> = {
 
 export const BUTTON =
   'h-6.5 rounded-md border border-line px-2.5 text-[0.78125rem] text-fg-muted hover:border-line-strong hover:text-fg'
+
+/** Why a ticket is blocked, on top of the page rather than at the end of its discussion. */
+function Blocked({ ticket, kids }: { ticket: Ticket; kids: Ticket[] }) {
+  const reason = [...ticket.comments].reverse().find((c) => c.by === 'aigem')
+  return (
+    <div
+      role="note"
+      aria-label="Why it is blocked"
+      className="mb-3 rounded-r-[0.4375rem] border border-l-2 border-line border-l-attention bg-bg px-3 py-2.5"
+    >
+      <div className="text-[0.8125rem] font-medium text-attention">
+        {kids.length > 0 ? 'Blocked by a subticket:' : 'Blocked. What the last run needs from you:'}
+      </div>
+      {kids.length > 0 ? (
+        kids.map((k) => (
+          <button
+            key={k.id}
+            type="button"
+            onClick={() => navigate({ screen: 'task', id: k.id })}
+            className="mt-1 flex w-full gap-2.5 text-left hover:underline"
+          >
+            <span className="font-mono text-[0.75rem] text-fg-subtle">{k.id}</span>
+            <span className="truncate">{k.title}</span>
+          </button>
+        ))
+      ) : reason ? (
+        <div className="mt-1.5">
+          <Markdown source={reason.text} />
+        </div>
+      ) : (
+        <p className="m-0 mt-1.5 text-fg-subtle">No reason was recorded.</p>
+      )}
+      {kids.length === 0 && (
+        <p className="m-0 mt-2 text-[0.75rem] text-fg-subtle">
+          Once it is resolved, use Mark ready above to run it again.
+        </p>
+      )}
+    </div>
+  )
+}
 
 export function Task({ id = '' }: { id?: string }) {
   const { project, tickets, runs, loaded, name } = useApp((s) => ({
@@ -201,6 +241,7 @@ export function Task({ id = '' }: { id?: string }) {
 
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-4.5 py-2.5">
+          {t.status === 'blocked' && <Blocked ticket={t} kids={blockedKids(t, tickets)} />}
           <SegmentedControl
             label="What to show"
             value={tab}

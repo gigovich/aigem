@@ -2,6 +2,7 @@ import { navigate } from '@/lib/route'
 import type { Route, Screen } from '@/lib/route'
 import type { Feature } from '@/lib/wire'
 import { inProject, selectProject, setNav, signOut, useApp } from '@/state/app'
+import { needingYou } from '@/state/tickets'
 import type { AppState } from '@/state/app'
 
 type Item = { screen: Screen; label: string; icon: string; feature?: Feature }
@@ -36,6 +37,7 @@ function countsOf(s: AppState): Partial<Record<Screen, number>> {
     chat: runs.filter((r) => r.live).length,
     models: s.models.length,
     skills: s.skills.items.length,
+    tickets: needingYou(s.tickets).length,
   }
 }
 
@@ -56,6 +58,7 @@ export function Sidebar({ route, onNewProject }: Props) {
     if (item.feature && features[item.feature] !== true) return null
     const active = route.screen === item.screen
     const count = counts[item.screen]
+    const needs = item.screen === 'tickets'
     return (
       <button
         key={item.screen}
@@ -74,7 +77,12 @@ export function Sidebar({ route, onNewProject }: Props) {
         </span>
         <span>{item.label}</span>
         {count ? (
-          <span className="ml-auto font-mono text-[0.6875rem] text-fg-subtle">{count}</span>
+          <span
+            title={needs ? `${count} tickets of this project need you` : undefined}
+            className={`ml-auto font-mono text-[0.6875rem] ${needs ? 'text-attention' : 'text-fg-subtle'}`}
+          >
+            {count}
+          </span>
         ) : null}
       </button>
     )

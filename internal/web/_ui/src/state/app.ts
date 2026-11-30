@@ -15,6 +15,7 @@ import { connectControl } from '@/lib/control'
 import type { ControlState } from '@/lib/control'
 import { createStore, useStore } from '@/lib/store'
 import { CLIENT_ERROR, ControlKind } from '@/lib/wire'
+import { needingYou } from '@/state/tickets'
 import type {
   Activity,
   Command,
@@ -311,7 +312,10 @@ export const refresh = {
     }
     return load('tickets', 'tickets', async () => {
       const tickets = await api.tickets(project)
-      return gen === ticketsGen && project === store.get().project ? tickets : store.get().tickets
+      const now = store.get()
+      if (gen !== ticketsGen || project !== now.project) return now.tickets
+      if (now.ticketsLoaded) announceNeeds(now.tickets, tickets)
+      return tickets
     }).finally(() => {
       if (gen === ticketsGen && project === store.get().project) patch({ ticketsLoaded: true })
     })
@@ -424,6 +428,13 @@ export function explain(err: unknown): string {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function announceNeeds(before: Ticket[], after: Ticket[]) {
+  const seen = new Set(needingYou(before).map((t) => `${t.id} ${t.status}`))
+  const fresh = needingYou(after).filter((t) => !seen.has(`${t.id} ${t.status}`))
+  if (fresh.length === 0) return
+  flash(fresh.map((t) => `${t.id} ${t.status === 'blocked' ? 'is blocked' : 'waits for your review'}`).join(', '))
+}
 
 export function flash(message: string) {
   patch({ toast: message })

@@ -1,4 +1,5 @@
 import { runCounts, useApp } from '@/state/app'
+import { needingYou } from '@/state/tickets'
 
 /**
  * The 24px footer: what the appearance is set to, what is happening, and the
@@ -10,10 +11,11 @@ import { runCounts, useApp } from '@/state/app'
  * that before they wonder why nothing is updating.
  */
 export function StatusBar() {
-  const { theme, counts, control, phone } = useApp((s) => ({
+  const { theme, counts, tickets, control, phone } = useApp((s) => ({
     theme: s.theme,
     phone: s.phone,
     counts: runCounts(s),
+    tickets: needingYou(s.tickets).length,
     control: s.control,
   }))
 
@@ -21,7 +23,7 @@ export function StatusBar() {
     <footer className="flex h-6 flex-none items-center gap-3.5 overflow-hidden border-t border-line bg-shell px-3 font-mono text-[0.71875rem] whitespace-nowrap text-fg-subtle">
       <span>{theme}</span>
       <span style={{ color: 'var(--running)' }}>● {counts.running} running</span>
-      <span style={{ color: 'var(--attention)' }}>! {counts.waiting} needs attention</span>
+      <span style={{ color: 'var(--attention)' }}>! {counts.waiting + tickets} needs attention</span>
       {/* The region is permanent; only the sentence inside it appears. */}
       <span
         role="status"

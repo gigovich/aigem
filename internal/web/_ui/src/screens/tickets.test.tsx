@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { navigate } from '@/lib/route'
 import type { Run, Ticket } from '@/lib/wire'
 import { selectProject, store } from '@/state/app'
+import { needingYou } from '@/state/tickets'
 import { HOME_PROJECT, mountApp, waitFor } from '@/test/harness'
 
 const PRJ = { id: 'PRJ-1', name: 'work', dir: '/home/dev/work' }
@@ -482,4 +483,54 @@ test('a refused slot count shows the sentence; with no project there are no cont
   expect(await screen.findByText('Tickets need a project.')).toBeInTheDocument()
   expect(screen.queryByLabelText('Slots')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
+})
+
+test('a blocked ticket says on top what its last run needs, and its parent points to it', async () => {
+  const tickets = [
+    ticket('TCK-1', { title: 'Roadmap', status: 'blocked' }),
+    ticket('TCK-2', {
+      title: 'Audit access',
+      status: 'blocked',
+      parent: 'TCK-1',
+      comments: [
+        { at: '2026-11-30T12:00:00Z', by: 'aigem', text: 'An older note.' },
+        { at: '2026-11-30T12:01:00Z', by: 'you', text: 'Any news?' },
+        { at: '2026-11-30T12:02:00Z', by: 'aigem', text: 'Needs an **empty folder** for the demo.' },
+      ],
+    }),
+  ]
+  await openTask('TCK-2', tickets)
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(note).toHaveTextContent('Needs an empty folder for the demo.')
+  expect(note).not.toHaveTextContent('An older note.')
+  act(() => navigate({ screen: 'task', id: 'TCK-1' }))
+  const parent = await screen.findByRole('note', { name: 'Why it is blocked' })
+  await userEvent.click(within(parent).getByRole('button', { name: /TCK-2/ }))
+  await screen.findByRole('heading', { level: 1, name: 'Audit access' })
+})
+
+test('the sidebar counts the tickets that need you, and a newly blocked one is announced', async () => {
+  let blocked = false
+  const h = await openTickets([], {
+    '/api/projects/PRJ-1/tickets': () =>
+      json([
+        ticket('TCK-1', { status: 'review' }),
+        ticket('TCK-2', { status: blocked ? 'blocked' : 'running', parent: 'TCK-1' }),
+      ]),
+  })
+  const nav = screen.getByRole('navigation', { name: 'Navigation' })
+  const row = () => within(nav).getByRole('button', { name: /Tickets/ })
+  await waitFor(() => expect(row()).toHaveTextContent('1'))
+  expect(store.get().toast).toBe('')
+  blocked = true
+  h.publish('ticket.updated', 2, { projectId: 'PRJ-1', id: 'TCK-2' })
+  await waitFor(() => expect(store.get().toast).toBe('TCK-2 is blocked'))
+  expect(row()).toHaveTextContent('2')
+  expect(screen.getByText(/needs attention/)).toHaveTextContent('2 needs attention')
+})
+
+test('a parent blocked by its own run needs you; one blocked only through a subticket does not', () => {
+  const kid = ticket('TCK-2', { status: 'blocked', parent: 'TCK-1' })
+  expect(needingYou([ticket('TCK-1', { status: 'blocked' }), ticket('TCK-2', { parent: 'TCK-1' })])).toHaveLength(1)
+  expect(needingYou([ticket('TCK-1', { status: 'blocked' }), kid]).map((t) => t.id)).toEqual(['TCK-2'])
 })
