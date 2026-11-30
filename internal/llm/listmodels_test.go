@@ -52,6 +52,45 @@ func TestListModels(t *testing.T) {
 	}
 }
 
+func TestListCodexModels(t *testing.T) {
+	var auth, account, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/codex/models" {
+			http.NotFound(w, r)
+			return
+		}
+		auth, account, query = r.Header.Get("Authorization"), r.Header.Get("chatgpt-account-id"), r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"models":[
+			{"slug":"gpt-new","display_name":"GPT New","context_window":272000,"visibility":"list",
+				"supported_reasoning_levels":[{"effort":"low"}]},
+			{"slug":"gpt-5.6-luna","context_window":272000,"visibility":"list"},
+			{"slug":"hidden","visibility":"hide"},{"slug":"bad id","visibility":"list"}]}`))
+	}))
+	defer srv.Close()
+
+	token := func(context.Context) (string, error) { return "tok", nil }
+	p := Provider{ID: OpenAIProviderID, BaseURL: srv.URL, Auth: AuthOAuthChatGPT}
+	got, err := ListCodexModels(context.Background(), p, Credential{Token: token, AccountID: "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != (ModelInfo{Provider: OpenAIProviderID, ID: "gpt-new", Name: "GPT New",
+		ContextWindow: 272000, Reasoning: true}) {
+		t.Fatalf("models = %+v", got)
+	}
+	if luna := got[1]; luna.Name != "GPT-5.6 Luna" || luna.ContextWindow != 1050000 || luna.MaxTokens != 128000 {
+		t.Fatalf("listed Luna lost its catalog limits: %+v", luna)
+	}
+	if auth != "Bearer tok" || account != "acc" || !strings.HasPrefix(query, "client_version=") {
+		t.Fatalf("auth = %q, account = %q, query = %q", auth, account, query)
+	}
+
+	p.BaseURL = srv.URL + "/missing"
+	if _, err := ListCodexModels(context.Background(), p, Credential{Token: token}); err == nil {
+		t.Fatal("a failed listing returned no error")
+	}
+}
+
 func TestListModelsFailures(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))

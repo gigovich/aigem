@@ -37,27 +37,9 @@ var (
 // {base}/v1/models. token is nil for a server that needs none. What the listing
 // leaves out is filled from the catalog.
 func ListModels(ctx context.Context, p Provider, token func(context.Context) (string, error)) ([]ModelInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+"/v1/models", nil)
-	if err != nil {
-		return nil, err
-	}
+	header := http.Header{}
 	for k, v := range p.Headers {
-		req.Header.Set(k, v)
-	}
-	if token != nil {
-		tok, err := token(ctx)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	resp, err := listClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("listing models: %s", resp.Status)
+		header.Set(k, v)
 	}
 	var body struct {
 		Data []struct {
@@ -69,7 +51,7 @@ func ListModels(ctx context.Context, p Provider, token func(context.Context) (st
 			} `json:"meta"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
+	if err := getJSON(ctx, strings.TrimRight(p.BaseURL, "/")+"/v1/models", header, token, &body); err != nil {
 		return nil, fmt.Errorf("listing models: %w", err)
 	}
 	var out []ModelInfo
@@ -91,6 +73,72 @@ func ListModels(ctx context.Context, p Provider, token func(context.Context) (st
 	}
 	slices.SortFunc(out, func(a, b ModelInfo) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// codexClientVersion is sent as the Codex CLI version: the backend hides models
+// that need a newer client.
+const codexClientVersion = "0.172.0"
+
+// ListCodexModels asks the ChatGPT subscription backend which models it serves
+// to the credential.
+func ListCodexModels(ctx context.Context, p Provider, cred Credential) ([]ModelInfo, error) {
+	header := http.Header{"Originator": {"codex_cli_rs"}}
+	if cred.AccountID != "" {
+		header.Set("chatgpt-account-id", cred.AccountID)
+	}
+	var body struct {
+		Models []struct {
+			Slug            string            `json:"slug"`
+			DisplayName     string            `json:"display_name"`
+			ContextWindow   int               `json:"context_window"`
+			Visibility      string            `json:"visibility"`
+			ReasoningLevels []json.RawMessage `json:"supported_reasoning_levels"`
+		} `json:"models"`
+	}
+	u := strings.TrimRight(codexBaseURL(p), "/") + "/codex/models?client_version=" + codexClientVersion
+	if err := getJSON(ctx, u, header, cred.Token, &body); err != nil {
+		return nil, fmt.Errorf("listing subscription models: %w", err)
+	}
+	var out []ModelInfo
+	for _, d := range body.Models {
+		if d.Visibility != "list" || !validModelID(d.Slug) || len(d.Slug) > maxModelIDLen ||
+			len(out) == maxListedModels {
+			continue
+		}
+		m := ModelInfo{
+			Provider: p.ID, ID: d.Slug, Name: d.DisplayName,
+			ContextWindow: d.ContextWindow, Reasoning: len(d.ReasoningLevels) > 0,
+		}
+		out = append(out, mergeModelInfo(m, catalogModel(p.ID, d.Slug)))
+	}
+	return out, nil
+}
+
+// getJSON decodes the JSON at u into v, sending token as a bearer when it is
+// not nil.
+func getJSON(ctx context.Context, u string, header http.Header, token func(context.Context) (string, error),
+	v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header = header
+	if token != nil {
+		tok, err := token(ctx)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := listClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s", resp.Status)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
 }
 
 // LocalServer is an OpenAI-compatible server found on this machine.

@@ -53,6 +53,14 @@ const (
 // used only with an OAuth credential. The API-key path uses api.openai.com.
 const CodexResponsesURL = "https://chatgpt.com/backend-api"
 
+// codexBaseURL is the subscription backend a ChatGPT OAuth token is sent to.
+func codexBaseURL(p Provider) string {
+	if p.Auth == AuthOpenAI || p.BaseURL == "" {
+		return CodexResponsesURL
+	}
+	return p.BaseURL
+}
+
 var codexSubscriptionModels = map[string]bool{
 	"gpt-5.6-sol":   true,
 	"gpt-5.6-terra": true,
@@ -87,23 +95,6 @@ func applySubscriptionContext(m ModelInfo) ModelInfo {
 	return m
 }
 
-// CodexSubscriptionModels returns the currently known subscription allow-list.
-func CodexSubscriptionModels() []string {
-	ids := make([]string, 0, len(codexSubscriptionModels))
-	for id := range codexSubscriptionModels {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-// errUnsupportedSubscriptionModel reports a model the ChatGPT subscription
-// backend will not serve, listing the ones it will.
-func errUnsupportedSubscriptionModel(m ModelInfo) error {
-	return fmt.Errorf("model %s is not supported by ChatGPT subscription; supported: %s; "+
-		"use an OpenAI API key for other models", m.Ref(), strings.Join(CodexSubscriptionModels(), ", "))
-}
-
 // Credential is the resolved authentication for one provider, supplied by the
 // caller (internal/auth) from the on-disk store or environment.
 type Credential struct {
@@ -129,8 +120,7 @@ type Registry struct {
 // openAIPresets is the compiled-in curated OpenAI model list (decision: presets
 // shipped in the binary, overridable via models.json). The "openai" provider's
 // Auth is dual: an API key uses chat-completions, a ChatGPT OAuth token uses the
-// Codex Responses backend for the allow-listed ChatGPT subscription models; the
-// API key can use these plus others added via models.json.
+// Codex Responses backend, which decides which models the subscription serves.
 func openAIPresets() Provider {
 	return Provider{
 		ID:      OpenAIProviderID,
@@ -500,7 +490,6 @@ func Open(p Provider, m ModelInfo, cred Credential, maxTokens int) (Backend, err
 	case AuthOpenAI:
 		switch cred.Kind {
 		case AuthOAuthChatGPT:
-			// openResponses enforces the subscription model allow-list.
 			return openResponses(p, m, cred)
 		case AuthAPIKey:
 			if api != APICompletions {
@@ -545,15 +534,8 @@ func openResponses(p Provider, m ModelInfo, cred Credential) (Backend, error) {
 	if cred.Kind != AuthOAuthChatGPT || cred.Token == nil {
 		return nil, fmt.Errorf("provider %q needs ChatGPT login (run: aigem auth login %s)", p.ID, p.ID)
 	}
-	if p.ID == OpenAIProviderID && !IsCodexSubscriptionModel(m.ID) {
-		return nil, errUnsupportedSubscriptionModel(m)
-	}
-	base := p.BaseURL
-	if p.Auth == AuthOpenAI || base == "" {
-		base = CodexResponsesURL
-	}
 	return NewResponsesClient(ResponsesConfig{
-		BaseURL:   base,
+		BaseURL:   codexBaseURL(p),
 		Info:      applySubscriptionContext(m),
 		Token:     cred.Token,
 		AccountID: cred.AccountID,

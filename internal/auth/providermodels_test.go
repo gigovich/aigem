@@ -84,21 +84,32 @@ func TestProviderModels(t *testing.T) {
 		t.Fatalf("ProviderModels without a credential = %v, want sign in first", err)
 	}
 
+	codex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-new","context_window":1000,"visibility":"list"}]}`))
+	}))
+	defer codex.Close()
+	reg = modelsRegistry(t, `[{"id":"openai","base_url":"`+codex.URL+`","auth":"oauth-chatgpt"}]`, "")
 	oauth(llm.OpenAIProviderID)
 	models, err := ProviderModels(ctx, reg, llm.OpenAIProviderID)
-	if err != nil || len(models) == 0 {
+	if err != nil || len(models) != 1 || models[0].Ref() != "openai/gpt-new" {
 		t.Fatalf("ChatGPT subscription models = %+v, %v", models, err)
-	}
-	for _, m := range models {
-		if !llm.IsCodexSubscriptionModel(m.ID) || m.Provider != llm.OpenAIProviderID {
-			t.Fatalf("listed %+v, not a subscription model", m)
-		}
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
+	reg = modelsRegistry(t, `[{"id":"openai","base_url":"`+srv.URL+`","auth":"oauth-chatgpt"}]`, "")
+	oauth(llm.OpenAIProviderID)
+	models, err = ProviderModels(ctx, reg, llm.OpenAIProviderID)
+	if err != nil || len(models) == 0 {
+		t.Fatalf("refused ChatGPT listing = %+v, %v, want the catalog", models, err)
+	}
+	for _, m := range models {
+		if !llm.IsCodexSubscriptionModel(m.ID) {
+			t.Fatalf("fallback listed %+v, not a subscription model", m)
+		}
+	}
 	reg = modelsRegistry(t, `[{"id":"xai","base_url":"`+srv.URL+`"}]`, "")
 	oauth(llm.XAIProviderID)
 	models, err = ProviderModels(ctx, reg, llm.XAIProviderID)

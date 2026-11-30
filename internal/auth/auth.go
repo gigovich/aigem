@@ -207,9 +207,8 @@ func apiKeyCred(key string) llm.Credential {
 // UsableModels reports, for each of the registry's models, whether OpenModel
 // would succeed on it right now. It is what a front-end listing models needs,
 // and it exists as one call because asking per model means one locked parse of
-// the credential file per model: the answer varies per model - an OAuth
-// subscription covers some of a provider's models and not others - but the
-// stored record does not, so the record is read once per provider.
+// the credential file per model: the answer can vary per model but the stored
+// record does not, so the record is read once per provider.
 func UsableModels(reg *llm.Registry, maxTokensFlag int) map[string]bool {
 	out := map[string]bool{}
 	if reg == nil {
@@ -413,9 +412,8 @@ func (s *persistSource) Token() (*oauth2.Token, error) {
 }
 
 // ProviderModels lists the models a trusted provider serves to the stored
-// credential. The ChatGPT subscription has no listing and serves the catalog's
-// subscription models; a Grok subscription the listing refuses falls back to the
-// catalog.
+// credential. A ChatGPT or Grok subscription whose listing fails falls back to
+// the catalog.
 func ProviderModels(ctx context.Context, reg *llm.Registry, provider string) ([]llm.ModelInfo, error) {
 	p, ok := reg.Provider(provider)
 	if !ok || !reg.Trusted(provider, "") {
@@ -431,6 +429,11 @@ func ProviderModels(ctx context.Context, reg *llm.Registry, provider string) ([]
 	}
 	switch {
 	case cred.Kind == llm.AuthOAuthChatGPT:
+		models, err := llm.ListCodexModels(ctx, p, cred)
+		if err == nil && len(models) > 0 {
+			return models, nil
+		}
+		slog.Warn("could not list the ChatGPT subscription models; showing the built-in ones", "err", err)
 		notServed := func(m llm.ModelInfo) bool { return !llm.IsCodexSubscriptionModel(m.ID) }
 		return slices.DeleteFunc(catalog, notServed), nil
 	case p.NeedsAuth() && cred.Kind == llm.AuthNone:

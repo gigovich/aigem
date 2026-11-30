@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/oauth2"
-
 	"github.com/gigovich/aigem/internal/auth"
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/llm"
@@ -58,36 +56,6 @@ func TestWebModelsExposeOnlyTransportMetadataAndPersistCanonicalDefault(t *testi
 	}
 	if _, err := b.SetDefaultModel(context.Background(), "missing/model"); err == nil {
 		t.Fatal("an unknown model became the default")
-	}
-}
-
-func TestWebModelsRejectOAuthModelsThatCannotOpen(t *testing.T) {
-	state, cfg := t.TempDir(), t.TempDir()
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	t.Setenv("OPENAI_API_KEY", "")
-	if err := os.MkdirAll(filepath.Join(cfg, "aigem"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	modelsJSON := `{"providers":[{"id":"openai","models":[{"id":"not-codex","name":"Not Codex"}]}]}`
-	if err := os.WriteFile(filepath.Join(cfg, "aigem", "models.json"), []byte(modelsJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := auth.Put("openai", auth.Record{Kind: auth.KindOAuth, Token: &oauth2.Token{AccessToken: "token"}}); err != nil {
-		t.Fatal(err)
-	}
-	b := newWebBackend(webBackendConfig{version: "test"})
-	models, err := b.Models(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range models {
-		if m.Ref == "openai/not-codex" && m.Authenticated {
-			t.Fatalf("unsupported OAuth model reported authenticated: %+v", m)
-		}
-	}
-	if _, err := b.SetDefaultModel(context.Background(), "openai/not-codex"); err == nil {
-		t.Fatal("unsupported OAuth model became the default")
 	}
 }
 

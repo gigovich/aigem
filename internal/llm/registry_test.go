@@ -112,6 +112,10 @@ func TestRegistryIncludesLunaWithVerifiedLimits(t *testing.T) {
 	if got := backend.Model().ContextWindow; got != 272000 {
 		t.Fatalf("subscription Luna context window = %d, want 272000", got)
 	}
+	other := ModelInfo{Provider: OpenAIProviderID, ID: "gpt-unlisted", ContextWindow: 1000}
+	if _, err := Open(p, other, Credential{Kind: AuthOAuthChatGPT, Token: tok}, 0); err != nil {
+		t.Fatalf("subscription refused a model outside the catalog: %v", err)
+	}
 	backend, err = Open(p, luna, Credential{Kind: AuthAPIKey, Token: tok}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +363,7 @@ func TestOpenLocalNoAuth(t *testing.T) {
 	}
 }
 
-func TestOpenValidatesAPIAndCodexAllowList(t *testing.T) {
+func TestOpenValidatesAPIAndAuth(t *testing.T) {
 	model := ModelInfo{ID: "m"}
 	if _, err := Open(Provider{ID: "bad", API: "bogus", Auth: AuthNone}, model, Credential{Kind: AuthNone}, 0); err == nil {
 		t.Fatal("expected unknown api error")
@@ -369,10 +373,6 @@ func TestOpenValidatesAPIAndCodexAllowList(t *testing.T) {
 		t.Fatal("expected api/auth mismatch error")
 	}
 	op := openAIPresets()
-	if _, err := Open(op, ModelInfo{ID: "not-codex"},
-		Credential{Kind: AuthOAuthChatGPT, Token: func(context.Context) (string, error) { return "tok", nil }}, 0); err == nil {
-		t.Fatal("expected non-Codex model to be rejected on OAuth path")
-	}
 	b, err := Open(op, ModelInfo{ID: "not-codex"},
 		Credential{Kind: AuthAPIKey, Token: func(context.Context) (string, error) { return "tok", nil }}, 123)
 	if err != nil {

@@ -259,9 +259,8 @@ func (c *ResponsesClient) Stream(ctx context.Context, messages []Message, tools 
 	if resp.StatusCode != http.StatusOK {
 		body := errBody(resp.Body)
 		if resp.StatusCode == http.StatusBadRequest && strings.Contains(body, "not supported") {
-			body += " [the ChatGPT subscription supports only Codex models (" +
-				strings.Join(CodexSubscriptionModels(), ", ") +
-				"); switch with /model, or use an API key for other models]"
+			body += " [the ChatGPT subscription does not serve this model; switch with /model, " +
+				"or use an API key for other models]"
 		}
 		return Message{}, fmt.Errorf("responses: status %d: %s", resp.StatusCode, body)
 	}
