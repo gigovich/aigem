@@ -564,6 +564,11 @@ export function compose(text: string) {
 
 /** The reload is the sign-out: the page comes back with no cookie. */
 export async function signOut() {
+  const url = store.get().meta?.signOutURL
+  if (url) {
+    window.location.replace(url)
+    return
+  }
   try {
     await api.signOut()
   } catch (err) {

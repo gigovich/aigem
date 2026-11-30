@@ -38,3 +38,15 @@ test('a cookie the daemon has already forgotten is signed out all the same', asy
   await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+test('with a sign-out URL the page goes there and leaves the daemon alone', async () => {
+  const user = userEvent.setup()
+  const replace = vi.fn()
+  vi.stubGlobal('location', { ...window.location, replace })
+  const h = await mountApp({ meta: { signOutURL: '/oauth2/sign_out?rd=x' } })
+
+  await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/oauth2/sign_out?rd=x'))
+  expect(h.sent.some((r) => r.method === 'DELETE')).toBe(false)
+})

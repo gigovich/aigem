@@ -21,6 +21,7 @@ export type Meta = {
    * never appears.
    */
   features: Partial<Record<Feature, boolean>>
+  signOutURL?: string
 }
 
 /** Feature names the daemon publishes. An absent key means unsupported. */
