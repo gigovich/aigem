@@ -84,6 +84,7 @@ type project struct {
 	loadErr string
 	loading chan struct{}
 	refs    int
+	envRefs map[*Env]int
 }
 
 func NewProjects(cfg ProjectsConfig) (*Projects, error) {
@@ -311,7 +312,7 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 			return nil, func() {}, ErrNoProject
 		}
 		if pr.env != nil {
-			env, release := pr.env, p.retainLocked(pr, retain)
+			env, release := pr.env, p.retainLocked(pr, pr.env, retain)
 			p.mu.Unlock()
 			return env, release, nil
 		}
@@ -326,7 +327,7 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 			p.mu.Lock()
 			switch {
 			case pr.env != nil:
-				env, release := pr.env, p.retainLocked(pr, retain)
+				env, release := pr.env, p.retainLocked(pr, pr.env, retain)
 				p.mu.Unlock()
 				return env, release, nil
 			case pr.loadErr != "":
@@ -390,7 +391,7 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 		announce := pr.loadErr != ""
 		pr.loadErr = ""
 		v := p.viewLocked(pr)
-		release := p.retainLocked(pr, retain)
+		release := p.retainLocked(pr, pr.env, retain)
 		p.mu.Unlock()
 		if announce {
 			p.notify(v)
@@ -399,19 +400,78 @@ func (p *Projects) open(ctx context.Context, id string, retain bool) (*Env, func
 	}
 }
 
-func (p *Projects) retainLocked(pr *project, retain bool) func() {
+func (p *Projects) retainLocked(pr *project, env *Env, retain bool) func() {
 	if !retain {
 		return func() {}
 	}
 	pr.refs++
+	if pr.envRefs == nil {
+		pr.envRefs = map[*Env]int{}
+	}
+	pr.envRefs[env]++
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			p.mu.Lock()
 			pr.refs--
+			pr.envRefs[env]--
+			detached := false
+			if pr.envRefs[env] == 0 {
+				delete(pr.envRefs, env)
+				detached = env != pr.env
+			}
 			p.mu.Unlock()
+			if detached {
+				env.Close()
+			}
 		})
 	}
+}
+
+// Reload detaches the project's environment so the next caller loads a fresh one. Runs still
+// holding the old one keep it until they release it; open is how many they are.
+func (p *Projects) Reload(id string) (open int, err error) {
+	p.mu.Lock()
+	pr := p.byID[id]
+	if pr == nil {
+		p.mu.Unlock()
+		return 0, ErrNoProject
+	}
+	old := pr.env
+	pr.env = nil
+	pr.loadErr = ""
+	open = pr.envRefs[old]
+	v := p.viewLocked(pr)
+	p.mu.Unlock()
+	if open == 0 && old != nil {
+		old.Close()
+	}
+	p.notify(v)
+	return open, nil
+}
+
+func (p *Projects) Rename(id, name string) (ProjectView, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ProjectView{}, errors.New("runner: a project needs a name")
+	}
+	p.mu.Lock()
+	pr := p.byID[id]
+	if pr == nil {
+		p.mu.Unlock()
+		return ProjectView{}, ErrNoProject
+	}
+	old := pr.rec.Name
+	pr.rec.Name = name
+	if err := p.saveLocked(); err != nil {
+		pr.rec.Name = old
+		p.mu.Unlock()
+		return ProjectView{}, err
+	}
+	v := p.viewLocked(pr)
+	p.mu.Unlock()
+	p.notify(v)
+	return v, nil
 }
 
 // Close releases every loaded environment. It runs after the run registry has
@@ -424,6 +484,9 @@ func (p *Projects) Close() {
 		if pr.env != nil {
 			envs = append(envs, pr.env)
 			pr.env = nil
+		}
+		for env := range pr.envRefs {
+			envs = append(envs, env)
 		}
 	}
 	p.mu.Unlock()

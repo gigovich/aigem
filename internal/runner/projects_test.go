@@ -676,3 +676,121 @@ func TestDispatchSettingsAreCheckedSavedAndAnnounced(t *testing.T) {
 		t.Errorf("a daemon giving every project the shell = %+v", v)
 	}
 }
+
+func TestRenameRefusesBlank(t *testing.T) {
+	p := newProjects(t, "", nil)
+	addProject(t, p, t.TempDir(), "old")
+	if _, err := p.Rename("PRJ-1", "  "); err == nil {
+		t.Error("Rename to a blank name succeeded")
+	}
+	if v, _ := p.Get("PRJ-1"); v.Name != "old" {
+		t.Errorf("name = %q, want it unchanged", v.Name)
+	}
+}
+
+func TestRenameSavesAndNotifies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	var seen []runner.ProjectView
+	p := newProjects(t, path, func(v runner.ProjectView) { seen = append(seen, v) })
+	addProject(t, p, t.TempDir(), "old")
+	seen = nil
+	v, err := p.Rename("PRJ-1", " New ")
+	if err != nil || v.Name != "New" {
+		t.Fatalf("Rename = %+v, %v", v, err)
+	}
+	if len(seen) != 1 || seen[0].Name != "New" {
+		t.Errorf("announced %+v, want the renamed view once", seen)
+	}
+	if got, err := newProjects(t, path, nil).Get("PRJ-1"); err != nil || got.Name != "New" {
+		t.Errorf("after a restart = %+v, %v", got, err)
+	}
+	if _, err := p.Rename("PRJ-9", "x"); !errors.Is(err, runner.ErrNoProject) {
+		t.Errorf("unknown project = %v, want ErrNoProject", err)
+	}
+}
+
+func TestReloadWhenIdle(t *testing.T) {
+	l := &loader{}
+	p := newLoadingProjects(t, l, nil)
+	addProject(t, p, t.TempDir(), "")
+	old, err := p.Env(context.Background(), "PRJ-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := p.Reload("PRJ-1"); n != 0 || err != nil {
+		t.Fatalf("Reload = %d, %v, want 0, nil", n, err)
+	}
+	if _, err := old.NewTools(); err == nil {
+		t.Error("the reloaded environment is still open")
+	}
+	if _, err := p.Env(context.Background(), "PRJ-1"); err != nil || l.loads.Load() != 2 {
+		t.Errorf("Env after Reload = %v with %d loads, want a second load", err, l.loads.Load())
+	}
+	if _, err := p.Reload("PRJ-9"); !errors.Is(err, runner.ErrNoProject) {
+		t.Errorf("unknown project = %v, want ErrNoProject", err)
+	}
+}
+
+func retainReloadRetain(t *testing.T, p *runner.Projects) (a, b *runner.Env, releaseA, releaseB func()) {
+	t.Helper()
+	a, releaseA, err := p.Retain(context.Background(), "PRJ-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := p.Reload("PRJ-1"); n != 1 || err != nil {
+		t.Fatalf("Reload = %d, %v, want 1, nil", n, err)
+	}
+	if _, err := a.NewTools(); err != nil {
+		t.Errorf("Reload closed a retained environment: %v", err)
+	}
+	b, releaseB, err = p.Retain(context.Background(), "PRJ-1")
+	if err != nil || b == a {
+		t.Fatalf("Retain after Reload = %p, %v, want a new environment", b, err)
+	}
+	return a, b, releaseA, releaseB
+}
+
+func TestReloadDetachesWhileRetained(t *testing.T) {
+	l := &loader{}
+	p := newLoadingProjects(t, l, nil)
+	addProject(t, p, t.TempDir(), "")
+	a, b, releaseA, releaseB := retainReloadRetain(t, p)
+	defer releaseB()
+	releaseA()
+	if _, err := a.NewTools(); err == nil {
+		t.Error("the detached environment is still open after its last release")
+	}
+	if _, err := b.NewTools(); err != nil {
+		t.Errorf("the current environment was closed: %v", err)
+	}
+}
+
+func TestRemoveCountsDetachedRuns(t *testing.T) {
+	l := &loader{}
+	p := newLoadingProjects(t, l, nil)
+	addProject(t, p, t.TempDir(), "")
+	_, _, releaseA, releaseB := retainReloadRetain(t, p)
+	if err := p.Remove("PRJ-1"); !errors.Is(err, runner.ErrProjectInUse) {
+		t.Fatalf("Remove with two runs = %v, want ErrProjectInUse", err)
+	}
+	releaseB()
+	if err := p.Remove("PRJ-1"); !errors.Is(err, runner.ErrProjectInUse) {
+		t.Fatalf("Remove with a run on the detached environment = %v, want ErrProjectInUse", err)
+	}
+	releaseA()
+	if err := p.Remove("PRJ-1"); err != nil {
+		t.Fatalf("Remove after both releases = %v", err)
+	}
+}
+
+func TestCloseClosesDetachedEnvironments(t *testing.T) {
+	l := &loader{}
+	p := newLoadingProjects(t, l, nil)
+	addProject(t, p, t.TempDir(), "")
+	a, _, releaseA, _ := retainReloadRetain(t, p)
+	p.Close()
+	if _, err := a.NewTools(); err == nil {
+		t.Error("Close left a detached environment open")
+	}
+	releaseA()
+}
