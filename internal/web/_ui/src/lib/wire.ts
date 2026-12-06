@@ -12,6 +12,9 @@
 export type Meta = {
   version: string
   defaultModel: string
+  /** What ticket planner and implementation runs open; empty means the default. */
+  plannerModel?: string
+  implementerModel?: string
   rev: number
   ui: boolean
   /**
@@ -171,10 +174,14 @@ export type Model = {
   needsAuth: boolean
   authenticated: boolean
   default: boolean
+  planner?: boolean
+  implementer?: boolean
   /** Declared only by the project's own models.json: never the default. */
   project?: boolean
   removable?: boolean
 }
+
+export type ModelRole = 'planner' | 'implementer'
 
 export type ProviderChoice = {
   id: string
@@ -394,6 +401,7 @@ export type ControlFrame =
 export const ControlKind = {
   RunUpdated: 'run.updated',
   ModelDefault: 'model.default',
+  ModelRole: 'model.role',
   ModelsUpdated: 'models.updated',
   AuthUpdated: 'auth.updated',
   SkillsUpdated: 'skills.updated',

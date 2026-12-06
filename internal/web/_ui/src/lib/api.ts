@@ -16,6 +16,7 @@ import type {
   Login,
   Meta,
   Model,
+  ModelRole,
   NewModels,
   NewProject,
   NewRun,
@@ -235,6 +236,9 @@ export const api = {
     json<Model[]>(`/api/providers/models${query(from)}`, { signal }),
   setDefaultModel: (ref: string, signal?: AbortSignal) =>
     json<Model>('/api/models/default', { ...body({ ref }), signal }),
+  /** An empty ref stops using any model for the role. */
+  setRoleModel: (role: ModelRole, ref: string, signal?: AbortSignal) =>
+    json<Model>('/api/models/role', { ...body({ role, ref }), signal }),
 
   signOut: async (signal?: AbortSignal) => {
     await send('/api/auth/session', { method: 'DELETE', signal })

@@ -630,6 +630,7 @@ export function start(): () => void {
           void refresh.runs()
           break
         case ControlKind.ModelDefault:
+        case ControlKind.ModelRole:
         case ControlKind.ModelsUpdated:
           void refresh.models()
           void reloadMeta()

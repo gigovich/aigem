@@ -4,7 +4,7 @@ import { compact } from '@/lib/format'
 import { navigate } from '@/lib/route'
 import { explain, flash, refresh, reveal, setBanner, setLogin, useApp } from '@/state/app'
 import { MODEL_STATUS } from '@/lib/wire'
-import type { Model, StatusInfo } from '@/lib/wire'
+import type { Model, ModelRole, StatusInfo } from '@/lib/wire'
 import { DataGrid } from '@/ui/DataGrid'
 import type { Column } from '@/ui/DataGrid'
 import { EmptyState } from '@/ui/EmptyState'
@@ -25,11 +25,13 @@ function modelName(m: Model): string {
 }
 
 export function Models({ selected }: { selected?: string }) {
-  const { models, runs, usage, defaultModel, canAdd } = useApp((s) => ({
+  const { models, runs, usage, defaultModel, plannerModel, implementerModel, canAdd } = useApp((s) => ({
     models: s.models,
     runs: s.runs,
     usage: s.usage,
     defaultModel: s.meta?.defaultModel ?? '',
+    plannerModel: s.meta?.plannerModel ?? '',
+    implementerModel: s.meta?.implementerModel ?? '',
     canAdd: s.meta?.features?.modelSetup === true,
   }))
   const [confirming, setConfirming] = useState<Model | null>(null)
@@ -58,6 +60,17 @@ export function Models({ selected }: { selected?: string }) {
       setBanner(explain(err))
     }
   }
+
+  const setRole = useCallback(async (role: ModelRole, m: Model, use: boolean) => {
+    const title = role === 'planner' ? 'Planner' : 'Implementer'
+    try {
+      await api.setRoleModel(role, use ? m.ref : '')
+      flash(use ? `${modelName(m)} is the ${role} model` : `${title} model cleared`)
+      await refresh.models()
+    } catch (err) {
+      setBanner(explain(err))
+    }
+  }, [])
 
   const remove = async (m: Model) => {
     setRemoving(null)
@@ -102,13 +115,18 @@ export function Models({ selected }: { selected?: string }) {
       })),
       actions: [
         ...(chosen.default ? [] : [{ label: 'Make default', onClick: () => askDefault(chosen) }]),
+        ...ROLES.map(([role, work]) => {
+          const held = chosen[role] === true
+          const label = held ? `Stop using for ${work}` : `Use for ${work}`
+          return { label, onClick: () => void setRole(role, chosen, !held) }
+        }),
         ...(chosen.needsAuth && !chosen.authenticated
           ? [{ label: `Sign in to ${chosen.provider}`, onClick: () => setLogin(chosen.provider) }]
           : []),
         ...(chosen.removable ? [{ label: 'Remove', onClick: () => setRemoving(chosen) }] : []),
       ],
     }
-  }, [chosen, quota, askDefault])
+  }, [chosen, quota, askDefault, setRole])
   usePublishInspector(panel)
 
   const columns: Column<Model>[] = [
@@ -123,11 +141,9 @@ export function Models({ selected }: { selected?: string }) {
           </span>
           <span className="flex-none font-mono text-[0.6875rem] text-fg-subtle">{m.provider}</span>
           {m.project && <span className="flex-none font-mono text-[0.6875rem] text-fg-subtle">project</span>}
-          {m.default && (
-            <span className="flex-none rounded-[0.1875rem] border border-line-strong px-1.25 py-px font-mono text-[0.65625rem] text-fg-muted">
-              default
-            </span>
-          )}
+          {m.default && <Tag>default</Tag>}
+          {m.planner && <Tag>planner</Tag>}
+          {m.implementer && <Tag>implementer</Tag>}
         </span>
       ),
     },
@@ -192,6 +208,8 @@ export function Models({ selected }: { selected?: string }) {
         <p className="mt-1 mb-0 text-[0.8125rem] text-fg-muted">
           The routing pool available to agents. Select a row to inspect it; the default is what a
           new session starts on{defaultModel ? ` — currently ${defaultModel}` : ''}.
+          {plannerModel && ` Tickets are planned on ${plannerModel}.`}
+          {implementerModel && ` Tickets are implemented on ${implementerModel}.`}
         </p>
         <div className="mt-2.5 flex items-center gap-2">
           <FilterInput value={filter} onChange={setFilter} label="Filter models" className="w-70" />
@@ -250,5 +268,18 @@ export function Models({ selected }: { selected?: string }) {
       )}
       {adding && <AddModelDialog onClose={() => setAdding(false)} />}
     </>
+  )
+}
+
+const ROLES: [ModelRole, string][] = [
+  ['planner', 'planning'],
+  ['implementer', 'implementation'],
+]
+
+function Tag({ children }: { children: string }) {
+  return (
+    <span className="flex-none rounded-[0.1875rem] border border-line-strong px-1.25 py-px font-mono text-[0.65625rem] text-fg-muted">
+      {children}
+    </span>
   )
 }

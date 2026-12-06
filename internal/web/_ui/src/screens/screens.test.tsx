@@ -83,6 +83,39 @@ test('models asks before it changes the default, and only then writes', async ()
   expect(h.sent[h.sent.length - 1]?.body).toBe('{"ref":"openai/gpt-5"}')
 })
 
+test('models tags the planner and implementer models', async () => {
+  await mountApp({ models: [{ ...MODELS[0]!, planner: true }, { ...MODELS[1]!, implementer: true }] })
+  go('models')
+
+  const grid = await screen.findByRole('grid', { name: 'Models' })
+  expect(within(grid).getByText('planner')).toBeInTheDocument()
+  expect(within(grid).getByText('implementer')).toBeInTheDocument()
+})
+
+test('models picks a role model without asking, and clears one it holds', async () => {
+  const user = userEvent.setup()
+  const role = () => new Response('{"ref":""}', { status: 200 })
+  const h = await mountApp({
+    models: [MODELS[0]!, { ...MODELS[1]!, implementer: true }],
+    routes: { 'POST /api/models/role': role },
+  })
+  go('models')
+
+  await user.click(await screen.findByText('Claude Opus 5'))
+  await user.click(await screen.findByRole('button', { name: 'Use for implementation' }))
+  await waitFor(() => {
+    expect(h.sent.filter((r) => r.path === '/api/models/role')).toHaveLength(1)
+  })
+  expect(h.sent[h.sent.length - 1]?.body).toBe('{"role":"implementer","ref":"anthropic/claude-opus-5"}')
+
+  await user.click(await screen.findByText('GPT-5'))
+  await user.click(await screen.findByRole('button', { name: 'Stop using for implementation' }))
+  await waitFor(() => {
+    expect(h.sent.filter((r) => r.path === '/api/models/role')).toHaveLength(2)
+  })
+  expect(h.sent[h.sent.length - 1]?.body).toBe('{"role":"implementer","ref":""}')
+})
+
 const MODEL_SETUP = { features: { ...META.features, modelSetup: true } }
 
 test('with no model of its own the page is the add form', async () => {
