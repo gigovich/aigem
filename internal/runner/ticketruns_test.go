@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/uisession"
@@ -32,6 +33,9 @@ type fixture struct {
 
 	mu   sync.Mutex
 	told []string
+	// roleModels is what the TicketRuns' Model callback answers; asked is each run's requested model.
+	roleModels map[string]string
+	asked      []string
 }
 
 func newFixture(t *testing.T, repo string) *fixture {
@@ -50,12 +54,20 @@ func newFixture(t *testing.T, repo string) *fixture {
 	}
 	f.project = pv.ID
 	f.tickets = NewTickets(TicketsConfig{Dir: t.TempDir()})
-	if f.runs, err = NewRuns(RunsConfig{Open: scriptedOpen(f.script, repo)}); err != nil {
+	open := scriptedOpen(f.script, repo)
+	record := func(ctx context.Context, req RunRequest) (*Session, Opened, error) {
+		f.mu.Lock()
+		f.asked = append(f.asked, req.Model)
+		f.mu.Unlock()
+		return open(ctx, req)
+	}
+	if f.runs, err = NewRuns(RunsConfig{Open: record}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.runs.Close)
 	f.tr = NewTicketRuns(TicketRunsConfig{
 		Runs: f.runs, Tickets: f.tickets, Projects: projects,
+		Model: func(role string) string { return f.roleModels[role] },
 		Finished: func(_ string, v TicketView, reason string) {
 			f.mu.Lock()
 			f.told = append(f.told, v.Status+": "+reason)
@@ -876,5 +888,21 @@ func TestDiscardRefusesAWorktreeWaitingForAMerge(t *testing.T) {
 	refusal(t, f.tr.Discard(ctx, f.project, id), id+" is waiting for a merge")
 	if !gitx.BranchExists(ctx, f.repo, "aigem/"+id) {
 		t.Error("the branch was deleted")
+	}
+}
+
+func TestTicketRunsOpenTheirRoleModel(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	f.script.then(hold())
+	f.plan(f.openTicket("default"))
+	f.roleModels = map[string]string{config.RolePlanner: "x/plan", config.RoleImplementer: "x/impl"}
+	f.script.then(hold())
+	f.plan(f.openTicket("goal"))
+	f.script.then(hold())
+	f.start(f.ready("work"))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if want := []string{"", "x/plan", "x/impl"}; !slices.Equal(f.asked, want) {
+		t.Fatalf("runs asked for %q, want %q", f.asked, want)
 	}
 }

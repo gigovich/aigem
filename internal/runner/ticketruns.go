@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/tools"
 	"github.com/gigovich/aigem/internal/uisession"
@@ -50,6 +51,9 @@ type TicketRunsConfig struct {
 	Finished func(project string, v TicketView, reason string)
 	// Planned is told when a planner run's ticket reaches review, with the comment it wrote.
 	Planned func(project string, v TicketView, comment string)
+	// Model is the model a run of role (config.RolePlanner, config.RoleImplementer) opens;
+	// empty, or a nil Model, takes the daemon's default.
+	Model func(role string) string
 }
 
 // TicketRuns drives tickets with autonomous runs: a worktree per ticket, a run inside it, and
@@ -60,6 +64,7 @@ type TicketRuns struct {
 	projects *Projects
 	finished func(string, TicketView, string)
 	planned  func(string, TicketView, string)
+	model    func(string) string
 
 	mu    sync.Mutex
 	byRun map[string]*ticketRun
@@ -93,14 +98,17 @@ type ticketPlace struct{ dir, repo, main, worktree, branch string }
 func NewTicketRuns(cfg TicketRunsConfig) *TicketRuns {
 	t := &TicketRuns{
 		runs: cfg.Runs, tickets: cfg.Tickets, projects: cfg.Projects, finished: cfg.Finished,
-		planned: cfg.Planned,
-		byRun:   map[string]*ticketRun{}, starting: map[string]bool{}, merging: map[string]*sync.Mutex{},
+		planned: cfg.Planned, model: cfg.Model,
+		byRun: map[string]*ticketRun{}, starting: map[string]bool{}, merging: map[string]*sync.Mutex{},
 	}
 	if t.finished == nil {
 		t.finished = func(string, TicketView, string) {}
 	}
 	if t.planned == nil {
 		t.planned = func(string, TicketView, string) {}
+	}
+	if t.model == nil {
+		t.model = func(string) string { return "" }
 	}
 	return t
 }
@@ -154,7 +162,7 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 	tr := &ticketRun{project: project, ticket: id, place: pl}
 	tr.ctx, tr.cancel = context.WithCancel(context.Background())
 	v, err := t.runs.Create(ctx, RunRequest{
-		Mode: ModeAutonomous, Title: id + ": " + tk.Title, ProjectID: project,
+		Mode: ModeAutonomous, Title: id + ": " + tk.Title, ProjectID: project, Model: t.model(config.RoleImplementer),
 		TicketID: id, Worktree: pl.worktree, Branch: pl.branch, Profile: profile,
 		Tools:  []tools.Tool{newTicketDone(tr.record)},
 		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },

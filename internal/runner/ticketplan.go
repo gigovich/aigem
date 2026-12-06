@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/uisession"
 )
 
@@ -58,7 +59,7 @@ func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketV
 	tr.ctx, tr.cancel = context.WithCancel(context.Background())
 	v, err := t.runs.Create(ctx, RunRequest{
 		Mode: ModeAutonomous, Profile: readOnlyProfile, Title: "Plan " + tk.ID + ": " + tk.Title,
-		ProjectID: project, TicketID: tk.ID, Dir: pl.repo, Tools: t.planTools(tr),
+		ProjectID: project, TicketID: tk.ID, Dir: pl.repo, Tools: t.planTools(tr), Model: t.model(config.RolePlanner),
 		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },
 	})
 	if err != nil {

@@ -234,6 +234,7 @@ func runWebCommand(args []string) error {
 	backend.ticketRuns = runner.NewTicketRuns(runner.TicketRunsConfig{
 		Runs: runs, Tickets: tickets, Projects: projects,
 		Finished: backend.ticketFinished, Planned: backend.ticketPlanned,
+		Model: func(role string) string { return roleModelRef(rt.models.Load(), role) },
 	})
 	backend.ticketRuns.Recover()
 	// Deferred after runs.Close, so it runs first: deliveries stop before the sessions do.
