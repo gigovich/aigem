@@ -116,6 +116,38 @@ test('models picks a role model without asking, and clears one it holds', async 
   expect(h.sent[h.sent.length - 1]?.body).toBe('{"role":"implementer","ref":""}')
 })
 
+test('models says which models tickets are planned and implemented on', async () => {
+  await mountApp({ models: MODELS, meta: { plannerModel: 'openai/gpt-5', implementerModel: 'mxeci/qwen4' } })
+  go('models')
+
+  expect(await screen.findByText(/Tickets are planned on openai\/gpt-5\./)).toBeInTheDocument()
+  expect(screen.getByText(/Tickets are implemented on mxeci\/qwen4\./)).toBeInTheDocument()
+})
+
+test('models shows why the daemon refused a role model', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    models: MODELS,
+    routes: { 'POST /api/models/role': () => new Response('openai/gpt-5 is not signed in', { status: 409 }) },
+  })
+  go('models')
+
+  await user.click(await screen.findByText('Claude Opus 5'))
+  await user.click(await screen.findByRole('button', { name: 'Use for planning' }))
+  expect(await screen.findAllByText('openai/gpt-5 is not signed in')).not.toHaveLength(0)
+})
+
+test('models offers no role for a model it could not use', async () => {
+  const user = userEvent.setup()
+  await mountApp({ models: [{ ...MODELS[0]!, project: true }, MODELS[1]!] })
+  go('models')
+
+  for (const name of ['Claude Opus 5', 'GPT-5']) {
+    await user.click(await screen.findByText(name))
+    expect(screen.queryByRole('button', { name: 'Use for planning' })).not.toBeInTheDocument()
+  }
+})
+
 const MODEL_SETUP = { features: { ...META.features, modelSetup: true } }
 
 test('with no model of its own the page is the add form', async () => {

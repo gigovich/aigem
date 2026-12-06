@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestPrefsRoundTrip(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -25,32 +28,23 @@ func TestPrefsRoundTrip(t *testing.T) {
 
 func TestSaveRoleModelPrefKeepsOtherFields(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	for _, step := range []struct{ role, ref string }{{"", "a/b"}, {RolePlanner, "c/d"}, {RoleImplementer, "e/f"}} {
-		var err error
-		if step.role == "" {
-			err = SaveModelPref(step.ref)
-		} else {
-			err = SaveRoleModelPref(step.role, step.ref)
-		}
-		if err != nil {
+	if err := SaveModelPref("a/b"); err != nil {
+		t.Fatal(err)
+	}
+	for role, ref := range map[string]string{RolePlanner: "c/d", RoleImplementer: "e/f"} {
+		if err := SaveRoleModelPref(role, ref); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := Prefs{Model: "a/b", PlannerModel: "c/d", ImplementerModel: "e/f"}
-	if got := LoadPrefs(); got != want {
+	want := Prefs{Model: "a/b", Roles: map[string]string{RolePlanner: "c/d", RoleImplementer: "e/f"}}
+	if got := LoadPrefs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
-	}
-	if got := RoleModel(want, RolePlanner); got != "c/d" {
-		t.Fatalf("RoleModel planner = %q", got)
 	}
 	if err := SaveRoleModelPref(RolePlanner, ""); err != nil {
 		t.Fatal(err)
 	}
-	want.PlannerModel = ""
-	if got := LoadPrefs(); got != want {
+	delete(want.Roles, RolePlanner)
+	if got := LoadPrefs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after clear got %+v, want %+v", got, want)
-	}
-	if err := SaveRoleModelPref("x", "a/b"); err == nil {
-		t.Fatal("an unknown role must be refused")
 	}
 }

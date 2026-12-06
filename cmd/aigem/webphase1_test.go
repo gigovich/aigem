@@ -832,11 +832,11 @@ func TestSetRoleModelPersistsMarksRowAndAnnouncesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if published != 1 || config.LoadPrefs().PlannerModel != "acme/m" {
-		t.Fatalf("announced %d, saved %q", published, config.LoadPrefs().PlannerModel)
+	if published != 1 || config.LoadPrefs().Roles[config.RolePlanner] != "acme/m" {
+		t.Fatalf("announced %d, saved %q", published, config.LoadPrefs().Roles[config.RolePlanner])
 	}
 	acts, _ := b.Activity(ctx, 0, 100)
-	if len(acts) != 1 || acts[0].Text != "Planner model changed to acme/m" {
+	if len(acts) != 1 || acts[0].Text != "The planner model is now acme/m" {
 		t.Fatalf("activity = %+v", acts)
 	}
 	models, _ := b.Models(ctx)
@@ -847,8 +847,8 @@ func TestSetRoleModelPersistsMarksRowAndAnnouncesOnce(t *testing.T) {
 	if meta.PlannerModel != "acme/m" || meta.ImplementerModel != "" {
 		t.Fatalf("meta = %+v", meta)
 	}
-	if _, err := b.SetRoleModel(ctx, config.RolePlanner, ""); err != nil || config.LoadPrefs().PlannerModel != "" {
-		t.Fatalf("clear = %v, saved %q", err, config.LoadPrefs().PlannerModel)
+	if _, err := b.SetRoleModel(ctx, config.RolePlanner, ""); err != nil || config.LoadPrefs().Roles[config.RolePlanner] != "" {
+		t.Fatalf("clear = %v, saved %q", err, config.LoadPrefs().Roles[config.RolePlanner])
 	}
 }
 
@@ -874,7 +874,7 @@ func TestSetRoleModelRefusesUnknownAndProjectModels(t *testing.T) {
 			t.Errorf("%s: err = %v, want a refusal", ref, err)
 		}
 	}
-	if config.LoadPrefs().PlannerModel != "" {
-		t.Fatalf("saved %q", config.LoadPrefs().PlannerModel)
+	if config.LoadPrefs().Roles[config.RolePlanner] != "" {
+		t.Fatalf("saved %q", config.LoadPrefs().Roles[config.RolePlanner])
 	}
 }

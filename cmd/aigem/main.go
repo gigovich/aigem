@@ -652,10 +652,8 @@ func fatal(err error) {
 // user selected, if the user added it and it is usable, else the default.
 // Empty when no model is added.
 func preferredModelRef(reg *llm.Registry) string {
-	pref := config.LoadPrefs().Model
-	provider, id, _ := strings.Cut(pref, "/")
-	if reg.Trusted(provider, id) && modelUsable(reg, pref) {
-		return pref
+	if ref := savedModelRef(reg, config.LoadPrefs().Model); ref != "" {
+		return ref
 	}
 	if def, ok := reg.DefaultPreferring(auth.IsAuthenticated); ok {
 		return def.Ref()
@@ -663,10 +661,15 @@ func preferredModelRef(reg *llm.Registry) string {
 	return ""
 }
 
-// roleModelRef is the model saved for role when the user added it and it is
-// usable now, else empty so the caller falls back to the default.
+// roleModelRef is the model saved for role when it is usable, else empty so the
+// caller falls back to the default.
 func roleModelRef(reg *llm.Registry, role string) string {
-	ref := config.RoleModel(config.LoadPrefs(), role)
+	return savedModelRef(reg, config.LoadPrefs().Roles[role])
+}
+
+// savedModelRef is a saved ref when the user added that model and it is usable
+// now, else empty.
+func savedModelRef(reg *llm.Registry, ref string) string {
 	provider, id, _ := strings.Cut(ref, "/")
 	if ref == "" || !reg.Trusted(provider, id) || !modelUsable(reg, ref) {
 		return ""

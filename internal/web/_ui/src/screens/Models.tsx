@@ -61,11 +61,10 @@ export function Models({ selected }: { selected?: string }) {
     }
   }
 
-  const setRole = useCallback(async (role: ModelRole, m: Model, use: boolean) => {
-    const title = role === 'planner' ? 'Planner' : 'Implementer'
+  const setRole = useCallback(async (role: ModelRole, work: string, m: Model, use: boolean) => {
     try {
       await api.setRoleModel(role, use ? m.ref : '')
-      flash(use ? `${modelName(m)} is the ${role} model` : `${title} model cleared`)
+      flash(use ? `${modelName(m)} is the ${role} model` : `Stopped using ${modelName(m)} for ${work}`)
       await refresh.models()
     } catch (err) {
       setBanner(explain(err))
@@ -115,10 +114,11 @@ export function Models({ selected }: { selected?: string }) {
       })),
       actions: [
         ...(chosen.default ? [] : [{ label: 'Make default', onClick: () => askDefault(chosen) }]),
-        ...ROLES.map(([role, work]) => {
+        ...ROLES.flatMap(([role, work]) => {
           const held = chosen[role] === true
+          if (!held && (chosen.project || (chosen.needsAuth && !chosen.authenticated))) return []
           const label = held ? `Stop using for ${work}` : `Use for ${work}`
-          return { label, onClick: () => void setRole(role, chosen, !held) }
+          return [{ label, onClick: () => void setRole(role, work, chosen, !held) }]
         }),
         ...(chosen.needsAuth && !chosen.authenticated
           ? [{ label: `Sign in to ${chosen.provider}`, onClick: () => setLogin(chosen.provider) }]

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gigovich/aigem/internal/auth"
@@ -32,7 +31,9 @@ import (
 func (b *webBackend) Models(context.Context) ([]web.Model, error) {
 	models := b.models.Load()
 	def := preferredModelRef(models)
-	planner, implementer := roleModelRef(models, config.RolePlanner), roleModelRef(models, config.RoleImplementer)
+	roles := config.LoadPrefs().Roles
+	planner, implementer := savedModelRef(models, roles[config.RolePlanner]),
+		savedModelRef(models, roles[config.RoleImplementer])
 	infos := models.Models()
 	// One call rather than one per model: the answer differs per model, because
 	// an OAuth subscription covers some of a provider's models and not others,
@@ -59,29 +60,29 @@ func (b *webBackend) Models(context.Context) ([]web.Model, error) {
 
 // openableModel is ref as the wire shows it, refused when it is not configured
 // or cannot be opened now.
-func (b *webBackend) openableModel(ref string) (web.Model, *llm.Registry, error) {
+func (b *webBackend) openableModel(ref string) (web.Model, error) {
 	// The reference is the client's, so the reason it cannot be resolved is
 	// written here rather than passed through: the resolver's own errors name
 	// providers and, through the credential store, absolute paths.
 	models := b.models.Load()
 	p, info, err := models.Resolve(ref)
 	if err != nil {
-		return web.Model{}, nil, web.Refuse(fmt.Errorf("no model called %q is configured", ref))
+		return web.Model{}, web.Refuse(fmt.Errorf("no model called %q is configured", ref))
 	}
 	if _, _, _, err := auth.OpenModel(models, info.Ref(), defaultMaxTokens); err != nil {
 		slog.Warn("a model could not be opened", "ref", info.Ref(), "err", err)
-		return web.Model{}, nil, web.Refuse(fmt.Errorf(
+		return web.Model{}, web.Refuse(fmt.Errorf(
 			"%s is not signed in; sign in to %s first", info.Ref(), p.ID))
 	}
 	return web.Model{
 		Ref: info.Ref(), Provider: p.ID, Name: info.Name, ContextWindow: info.ContextWindow,
 		MaxTokens: info.MaxTokens, Reasoning: info.Reasoning, NeedsAuth: p.NeedsAuth(),
-		Authenticated: true,
-	}, models, nil
+		Authenticated: true, Project: !models.Trusted(p.ID, info.ID),
+	}, nil
 }
 
 func (b *webBackend) SetDefaultModel(_ context.Context, ref string) (web.Model, error) {
-	out, _, err := b.openableModel(ref)
+	out, err := b.openableModel(ref)
 	if err != nil {
 		return web.Model{}, err
 	}
@@ -110,25 +111,24 @@ func (b *webBackend) SetDefaultModel(_ context.Context, ref string) (web.Model, 
 func (b *webBackend) SetRoleModel(_ context.Context, role, ref string) (web.Model, error) {
 	var out web.Model
 	if ref != "" {
-		m, models, err := b.openableModel(ref)
+		m, err := b.openableModel(ref)
 		if err != nil {
 			return web.Model{}, err
 		}
-		if !models.Trusted(m.Provider, strings.TrimPrefix(m.Ref, m.Provider+"/")) {
+		if m.Project {
 			return web.Model{}, web.Refuse(fmt.Errorf("%s is declared only by a project; add it first", m.Ref))
 		}
 		out, ref = m, m.Ref
 	}
-	if config.RoleModel(config.LoadPrefs(), role) == ref {
+	if config.LoadPrefs().Roles[role] == ref {
 		return out, nil
 	}
 	if err := config.SaveRoleModelPref(role, ref); err != nil {
 		return web.Model{}, err
 	}
-	name := strings.ToUpper(role[:1]) + role[1:] + " model"
-	text := name + " changed to " + ref
+	text := "The " + role + " model is now " + ref
 	if ref == "" {
-		text = name + " cleared"
+		text = "The " + role + " model was cleared"
 	}
 	b.recordActivity(web.Activity{Kind: "model.role", Text: text})
 	b.publish("model.role", out)

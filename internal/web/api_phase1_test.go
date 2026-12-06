@@ -153,6 +153,7 @@ func TestPhaseOneCollectionsAreGuardedArraysAndHaveMethodFallbacks(t *testing.T)
 		{http.MethodPost, "/api/providers", "GET, HEAD"},
 		{http.MethodPost, "/api/providers/models", "GET, HEAD"},
 		{http.MethodGet, "/api/models/default", "POST"},
+		{http.MethodGet, "/api/models/role", "POST"},
 		{http.MethodGet, "/api/auth/login", "POST"},
 		{http.MethodPost, "/api/auth/login/LOGIN-1", "GET, HEAD, DELETE"},
 		{http.MethodGet, "/api/auth/login/LOGIN-1/paste", "POST"},

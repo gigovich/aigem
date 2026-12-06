@@ -158,12 +158,12 @@ func (b *webBackend) Unavailable() []string {
 // default model would go on naming a provider the operator has just signed out
 // of. It is a couple of small file reads, on a route a page asks for once.
 func (b *webBackend) Meta(_ context.Context) (web.Meta, error) {
-	models := b.models.Load()
+	models, roles := b.models.Load(), config.LoadPrefs().Roles
 	return web.Meta{
 		Version:          b.version,
 		DefaultModel:     preferredModelRef(models),
-		PlannerModel:     roleModelRef(models, config.RolePlanner),
-		ImplementerModel: roleModelRef(models, config.RoleImplementer),
+		PlannerModel:     savedModelRef(models, roles[config.RolePlanner]),
+		ImplementerModel: savedModelRef(models, roles[config.RoleImplementer]),
 	}, nil
 }
 
