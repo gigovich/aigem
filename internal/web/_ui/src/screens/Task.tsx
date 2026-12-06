@@ -25,19 +25,48 @@ const MOVE_LABEL: Record<TicketStatus, string> = {
 export const BUTTON =
   'h-6.5 rounded-md border border-line px-2.5 text-[0.78125rem] text-fg-muted hover:border-line-strong hover:text-fg'
 
-/** Why a ticket is blocked, on top of the page rather than at the end of its discussion. */
-function Blocked({ ticket, kids }: { ticket: Ticket; kids: Ticket[] }) {
+const NEXT_STEP =
+  'mb-3 rounded-r-[0.4375rem] border border-l-2 border-line border-l-attention bg-bg px-3 py-2.5'
+
+function Blocked({
+  ticket,
+  kids,
+  canRetry,
+  waits,
+}: {
+  ticket: Ticket
+  kids: Ticket[]
+  canRetry: boolean
+  waits: string[]
+}) {
   const reason = [...ticket.comments].reverse().find((c) => c.by === 'aigem')
+  const waitingOnChild = kids.length > 0
+  const retry = ticket.mergePending ? 'Retry merge' : 'Mark ready'
+  const heading = waitingOnChild
+    ? 'No action on this ticket'
+    : waits.length > 0
+      ? 'Wait for prerequisites before retrying'
+      : 'No ticket action until the blocker is resolved'
   return (
     <div
       role="note"
       aria-label="Why it is blocked"
-      className="mb-3 rounded-r-[0.4375rem] border border-l-2 border-line border-l-attention bg-bg px-3 py-2.5"
+      className={NEXT_STEP}
     >
-      <div className="text-[0.8125rem] font-medium text-attention">
-        {kids.length > 0 ? 'Blocked by a subticket:' : 'Blocked. What the last run needs from you:'}
+      <div className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Next step</div>
+      <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">{heading}</h2>
+      {waitingOnChild ? (
+        <p className="m-0 mt-1 text-fg-muted">Check the blocked subtickets for what needs to happen next.</p>
+      ) : canRetry ? (
+        <p className="m-0 mt-1 text-fg-muted">
+          {reason ? 'Check the blocker details below. ' : ''}
+          Once the blocker is resolved, use <strong>{retry}</strong>.
+        </p>
+      ) : null}
+      <div className="mt-2.5 border-t border-line pt-2 text-[0.75rem] font-medium text-attention">
+        {waitingOnChild ? 'Blocked subtickets' : 'Blocker details'}
       </div>
-      {kids.length > 0 ? (
+      {waitingOnChild ? (
         kids.map((k) => (
           <button
             key={k.id}
@@ -55,11 +84,6 @@ function Blocked({ ticket, kids }: { ticket: Ticket; kids: Ticket[] }) {
         </div>
       ) : (
         <p className="m-0 mt-1.5 text-fg-subtle">No reason was recorded.</p>
-      )}
-      {kids.length === 0 && (
-        <p className="m-0 mt-2 text-[0.75rem] text-fg-subtle">
-          Once it is resolved, use Mark ready above to run it again.
-        </p>
       )}
     </div>
   )
@@ -134,11 +158,14 @@ export function Task({ id = '' }: { id?: string }) {
           />
           <span className="font-mono text-[0.8125rem] text-fg-subtle">{t.id}</span>
           <h1 className="m-0 text-[1rem] font-semibold">{t.title}</h1>
-          <TicketStatusLabel ticket={t} />
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-0.5 text-[0.75rem]">
+            <span className="text-fg-subtle">Status:</span>
+            <TicketStatusLabel ticket={t} />
+          </span>
           {waits.length > 0 && (
             <span className="text-[0.75rem] text-attention">⧗ waits for {waits.join(', ')}</span>
           )}
-          <div className="ml-auto flex gap-1.5">
+          <div role="group" aria-label="Ticket actions" className="ml-auto flex flex-wrap gap-1.5">
             {!t.parent && !isParent && t.status === 'open' && (
               <button
                 type="button"
@@ -241,7 +268,19 @@ export function Task({ id = '' }: { id?: string }) {
 
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-4.5 py-2.5">
-          {t.status === 'blocked' && <Blocked ticket={t} kids={blockedKids(t, tickets)} />}
+          {t.status === 'blocked' && (
+            <Blocked ticket={t} kids={blockedKids(t, tickets)} waits={waits} canRetry={!isParent && (!draft || !!t.mergePending)} />
+          )}
+          {t.status === 'review' && (
+            <section
+              aria-label="Next step"
+              className={NEXT_STEP}
+            >
+              <div className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Next step</div>
+              <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">Your review is needed</h2>
+              <p className="m-0 mt-1 text-fg-muted">Review the proposed subtickets, then approve, request changes, or reject the plan.</p>
+            </section>
+          )}
           <SegmentedControl
             label="What to show"
             value={tab}
@@ -314,10 +353,10 @@ export function Task({ id = '' }: { id?: string }) {
               {t.progress?.done ?? 0} of {t.progress?.total ?? kids.length} done
             </Section>
           )}
-          <Section title="Waits for">
+          <Section title="Prerequisites">
             {t.dependsOn.map((d) => (
               <div key={d} className="flex items-center gap-2 py-0.5">
-                <TicketLink id={d} all={tickets} />
+                <TicketLink id={d} all={tickets} prerequisite />
                 <button
                   type="button"
                   aria-label={`Stop waiting for ${d}`}
@@ -373,7 +412,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function TicketLink({ id, all }: { id: string; all: Ticket[] }) {
+function TicketLink({ id, all, prerequisite = false }: { id: string; all: Ticket[]; prerequisite?: boolean }) {
   const t = all.find((x) => x.id === id)
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -387,7 +426,11 @@ function TicketLink({ id, all }: { id: string; all: Ticket[] }) {
       >
         {id}
       </a>
-      {t && <TicketStatusLabel ticket={t} />}
+      {prerequisite && t?.status === 'done' ? (
+        <span className="text-fg-subtle">Done · not blocking</span>
+      ) : t && (
+        <TicketStatusLabel ticket={t} />
+      )}
     </span>
   )
 }

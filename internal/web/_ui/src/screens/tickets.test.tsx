@@ -328,6 +328,9 @@ test('a ticket blocked on a merge offers Retry merge and Stop, and shows why it 
     [{ ...RUN5, running: false }],
   )
   expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(note).toHaveTextContent('Once the blocker is resolved, use Retry merge.')
+  expect(note).not.toHaveTextContent('Mark ready')
   await userEvent.click(screen.getByRole('button', { name: 'Retry merge' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('uncommitted changes')
   act(() => navigate({ screen: 'task', id: 'TCK-2' }))
@@ -414,8 +417,10 @@ test('a ticket being planned offers Stop but no decisions, and no new subtickets
   }
 })
 
-test('a plan in review still allows adding a subticket', async () => {
+test('a plan in review asks for a decision and still allows adding a subticket', async () => {
   await openTask('TCK-6', REVIEW, {}, [RUN6])
+  const next = screen.getByRole('region', { name: 'Next step' })
+  expect(within(next).getByRole('heading', { name: 'Your review is needed' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Add subticket' })).toBeInTheDocument()
 })
 
@@ -501,12 +506,27 @@ test('a blocked ticket says on top what its last run needs, and its parent point
   ]
   await openTask('TCK-2', tickets)
   const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(within(note).getByRole('heading', { name: 'No ticket action until the blocker is resolved' })).toBeInTheDocument()
+  expect(note).toHaveTextContent('Once the blocker is resolved, use Mark ready.')
   expect(note).toHaveTextContent('Needs an empty folder for the demo.')
   expect(note).not.toHaveTextContent('An older note.')
   act(() => navigate({ screen: 'task', id: 'TCK-1' }))
   const parent = await screen.findByRole('note', { name: 'Why it is blocked' })
+  expect(within(parent).getByRole('heading', { name: 'No action on this ticket' })).toBeInTheDocument()
+  expect(parent).not.toHaveTextContent('Mark ready')
   await userEvent.click(within(parent).getByRole('button', { name: /TCK-2/ }))
   await screen.findByRole('heading', { level: 1, name: 'Audit access' })
+})
+
+test('a completed prerequisite is not presented as the cause of a blocked ticket', async () => {
+  await openTask('TCK-6', [
+    ticket('TCK-4', { status: 'done' }),
+    ticket('TCK-6', { status: 'blocked', dependsOn: ['TCK-4'] }),
+  ])
+  expect(screen.getByText('Status:').parentElement).toHaveTextContent('blocked')
+  expect(screen.getByText('Done · not blocking').parentElement).toContainElement(screen.getByRole('link', { name: 'TCK-4' }))
+  expect(screen.queryByText(/waits for TCK-4/)).not.toBeInTheDocument()
+  expect(within(screen.getByRole('group', { name: 'Ticket actions' })).getByRole('button', { name: 'Mark done' })).toBeInTheDocument()
 })
 
 test('the sidebar counts the tickets that need you, and a newly blocked one is announced', async () => {
