@@ -847,8 +847,9 @@ func TestSetRoleModelPersistsMarksRowAndAnnouncesOnce(t *testing.T) {
 	if meta.PlannerModel != "acme/m" || meta.ImplementerModel != "" {
 		t.Fatalf("meta = %+v", meta)
 	}
-	if _, err := b.SetRoleModel(ctx, config.RolePlanner, ""); err != nil || config.LoadPrefs().Roles[config.RolePlanner] != "" {
-		t.Fatalf("clear = %v, saved %q", err, config.LoadPrefs().Roles[config.RolePlanner])
+	_, err := b.SetRoleModel(ctx, config.RolePlanner, "")
+	if saved := config.LoadPrefs().Roles[config.RolePlanner]; err != nil || saved != "" {
+		t.Fatalf("clear = %v, saved %q", err, saved)
 	}
 }
 
