@@ -148,3 +148,36 @@ func TestConcurrentAddModelsKeepBoth(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleModelRefFallsBackWhenUnusable(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	reg, _ := llm.NewRegistry(t.TempDir(), llm.Provider{})
+	reg, err := reg.AddModel(llm.ModelAddition{ProviderID: "local-test",
+		Provider: &llm.Provider{ID: "local-test", BaseURL: "http://127.0.0.1:9", API: llm.APICompletions,
+			Auth: llm.AuthNone},
+		Models: []llm.ModelInfo{{ID: "a", ContextWindow: 100}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err = reg.AddModel(llm.ModelAddition{ProviderID: "keyed",
+		Provider: &llm.Provider{ID: "keyed", BaseURL: "http://127.0.0.1:9", API: llm.APICompletions,
+			Auth: llm.AuthAPIKey},
+		Models: []llm.ModelInfo{{ID: "k", ContextWindow: 100}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ saved, want string }{
+		{"", ""}, {"missing/model", ""}, {"keyed/k", ""}, {"local-test/a", "local-test/a"},
+	} {
+		if err := config.SaveRoleModelPref(config.RolePlanner, c.saved); err != nil {
+			t.Fatal(err)
+		}
+		if got := roleModelRef(reg, config.RolePlanner); got != c.want {
+			t.Errorf("saved %q: roleModelRef = %q, want %q", c.saved, got, c.want)
+		}
+		if got := roleModelRef(reg, config.RoleImplementer); got != "" {
+			t.Errorf("implementer = %q, want none", got)
+		}
+	}
+}

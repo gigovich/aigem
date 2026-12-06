@@ -22,3 +22,35 @@ func TestPrefsRoundTrip(t *testing.T) {
 		t.Fatalf("expected overwritten model, got %q", got.Model)
 	}
 }
+
+func TestSaveRoleModelPrefKeepsOtherFields(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, step := range []struct{ role, ref string }{{"", "a/b"}, {RolePlanner, "c/d"}, {RoleImplementer, "e/f"}} {
+		var err error
+		if step.role == "" {
+			err = SaveModelPref(step.ref)
+		} else {
+			err = SaveRoleModelPref(step.role, step.ref)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := Prefs{Model: "a/b", PlannerModel: "c/d", ImplementerModel: "e/f"}
+	if got := LoadPrefs(); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if got := RoleModel(want, RolePlanner); got != "c/d" {
+		t.Fatalf("RoleModel planner = %q", got)
+	}
+	if err := SaveRoleModelPref(RolePlanner, ""); err != nil {
+		t.Fatal(err)
+	}
+	want.PlannerModel = ""
+	if got := LoadPrefs(); got != want {
+		t.Fatalf("after clear got %+v, want %+v", got, want)
+	}
+	if err := SaveRoleModelPref("x", "a/b"); err == nil {
+		t.Fatal("an unknown role must be refused")
+	}
+}

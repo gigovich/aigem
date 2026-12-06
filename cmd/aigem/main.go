@@ -663,6 +663,17 @@ func preferredModelRef(reg *llm.Registry) string {
 	return ""
 }
 
+// roleModelRef is the model saved for role when the user added it and it is
+// usable now, else empty so the caller falls back to the default.
+func roleModelRef(reg *llm.Registry, role string) string {
+	ref := config.RoleModel(config.LoadPrefs(), role)
+	provider, id, _ := strings.Cut(ref, "/")
+	if ref == "" || !reg.Trusted(provider, id) || !modelUsable(reg, ref) {
+		return ""
+	}
+	return ref
+}
+
 // modelUsable reports whether ref resolves in the registry and can be opened now
 // - a model whose provider needs auth but is not authenticated is not usable, so
 // a stale saved preference never blocks startup.
