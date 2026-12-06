@@ -39,6 +39,8 @@ var (
 type ModelsBackend interface {
 	Models(context.Context) ([]Model, error)
 	SetDefaultModel(context.Context, string) (Model, error)
+	// SetRoleModel picks the model for role ("planner" or "implementer"); an empty ref clears it.
+	SetRoleModel(ctx context.Context, role, ref string) (Model, error)
 }
 
 // ModelSetupBackend adds and removes models. Providers answers which providers
@@ -88,6 +90,8 @@ type Model struct {
 	NeedsAuth     bool   `json:"needsAuth"`
 	Authenticated bool   `json:"authenticated"`
 	Default       bool   `json:"default"`
+	Planner       bool   `json:"planner,omitempty"`
+	Implementer   bool   `json:"implementer,omitempty"`
 	// Project marks a model only the project's own models.json declares: it is
 	// never the default, and is used only when picked.
 	Project   bool `json:"project,omitempty"`
@@ -243,6 +247,31 @@ func (s *Server) handleDefaultModel(w http.ResponseWriter, r *http.Request) {
 	m, err := b.SetDefaultModel(r.Context(), req.Ref)
 	if err != nil {
 		writePhaseError(w, "setting the default model", err)
+		return
+	}
+	writeJSON(w, m)
+}
+
+func (s *Server) handleRoleModel(w http.ResponseWriter, r *http.Request) {
+	b, ok := backendOf[ModelsBackend](s, w, "models")
+	if !ok {
+		return
+	}
+	var req struct {
+		Role string `json:"role"`
+		Ref  string `json:"ref"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Role != "planner" && req.Role != "implementer" {
+		http.Error(w, "role must be planner or implementer", http.StatusBadRequest)
+		return
+	}
+	m, err := b.SetRoleModel(r.Context(), req.Role, req.Ref)
+	if err != nil {
+		writePhaseError(w, "setting the "+req.Role+" model", err)
 		return
 	}
 	writeJSON(w, m)

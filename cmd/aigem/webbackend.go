@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gigovich/aigem/internal/auth"
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/runner"
 	"github.com/gigovich/aigem/internal/skill"
@@ -157,9 +158,12 @@ func (b *webBackend) Unavailable() []string {
 // default model would go on naming a provider the operator has just signed out
 // of. It is a couple of small file reads, on a route a page asks for once.
 func (b *webBackend) Meta(_ context.Context) (web.Meta, error) {
+	models := b.models.Load()
 	return web.Meta{
-		Version:      b.version,
-		DefaultModel: preferredModelRef(b.models.Load()),
+		Version:          b.version,
+		DefaultModel:     preferredModelRef(models),
+		PlannerModel:     roleModelRef(models, config.RolePlanner),
+		ImplementerModel: roleModelRef(models, config.RoleImplementer),
 	}, nil
 }
 

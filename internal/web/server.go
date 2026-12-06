@@ -245,6 +245,7 @@ func (s *Server) routes() {
 	s.api("GET /api/providers/models", s.handleProviderModels)
 	s.mux.HandleFunc("/api/providers/models", methodNotAllowed("GET, HEAD"))
 	s.api("POST /api/models/default", s.handleDefaultModel)
+	s.api("POST /api/models/role", s.handleRoleModel)
 	s.mux.HandleFunc("/api/models/default", methodNotAllowed("POST"))
 	s.api("POST /api/auth/login", s.handleLoginBegin)
 	s.mux.HandleFunc("/api/auth/login", methodNotAllowed("POST"))

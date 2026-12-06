@@ -37,6 +37,10 @@ func (b *phaseBackend) SetDefaultModel(_ context.Context, ref string) (Model, er
 	b.ref = ref
 	return Model{Ref: ref, Default: true}, nil
 }
+func (b *phaseBackend) SetRoleModel(_ context.Context, role, ref string) (Model, error) {
+	b.ref = role + ":" + ref
+	return Model{Ref: ref}, nil
+}
 func (b *phaseBackend) BeginLogin(_ context.Context, req LoginRequest) (Login, error) {
 	b.login.Provider = req.Provider
 	return b.login, nil
@@ -481,5 +485,25 @@ func TestABusyAnswerReadsAsASentence(t *testing.T) {
 	_ = res.Body.Close()
 	if strings.Contains(string(body), "web:") {
 		t.Fatalf("the bare busy answer reads as a package error: %q", body)
+	}
+}
+
+func TestModelRoleRouteChecksTheRole(t *testing.T) {
+	b := &phaseBackend{fakeBackend: &fakeBackend{}}
+	srv := newTestServer(t, Config{Backend: b})
+	res := phaseRequest(t, srv, http.MethodPost, "/api/models/role", `{"role":"boss","ref":"a/b"}`)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest || b.ref != "" {
+		t.Fatalf("unknown role = %d, backend ref %q", res.StatusCode, b.ref)
+	}
+	res = phaseRequest(t, srv, http.MethodPost, "/api/models/role", `{"role":"planner","ref":"a/b"}`)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || b.ref != "planner:a/b" {
+		t.Fatalf("planner = %d, backend ref %q", res.StatusCode, b.ref)
+	}
+	res = phaseRequest(t, srv, http.MethodPost, "/api/models/role", `{"role":"implementer","ref":""}`)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || b.ref != "implementer:" {
+		t.Fatalf("clear = %d, backend ref %q", res.StatusCode, b.ref)
 	}
 }

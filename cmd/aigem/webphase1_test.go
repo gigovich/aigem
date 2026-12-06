@@ -811,3 +811,70 @@ func envBackend(t *testing.T, env *runner.Env) (*webBackend, string) {
 	}
 	return newWebBackend(webBackendConfig{version: "test", projects: projects}), v.ID
 }
+
+func TestSetRoleModelPersistsMarksRowAndAnnouncesOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	writeUserModels(t, testUserModels)
+	log := store.NewLog[web.Activity](filepath.Join(t.TempDir(), "activity.jsonl"))
+	var published int
+	b := newWebBackend(webBackendConfig{version: "test", activity: log,
+		notify: func(kind string, _ any) {
+			if kind == "model.role" {
+				published++
+			}
+		}})
+	ctx := context.Background()
+	if _, err := b.SetRoleModel(ctx, config.RoleImplementer, ""); err != nil || published != 0 {
+		t.Fatalf("clearing an unset role = %v, announced %d", err, published)
+	}
+	for range 2 {
+		if _, err := b.SetRoleModel(ctx, config.RolePlanner, "acme/m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if published != 1 || config.LoadPrefs().PlannerModel != "acme/m" {
+		t.Fatalf("announced %d, saved %q", published, config.LoadPrefs().PlannerModel)
+	}
+	acts, _ := b.Activity(ctx, 0, 100)
+	if len(acts) != 1 || acts[0].Text != "Planner model changed to acme/m" {
+		t.Fatalf("activity = %+v", acts)
+	}
+	models, _ := b.Models(ctx)
+	if len(models) == 0 || !models[0].Planner || models[0].Implementer {
+		t.Fatalf("models = %+v", models)
+	}
+	meta, _ := b.Meta(ctx)
+	if meta.PlannerModel != "acme/m" || meta.ImplementerModel != "" {
+		t.Fatalf("meta = %+v", meta)
+	}
+	if _, err := b.SetRoleModel(ctx, config.RolePlanner, ""); err != nil || config.LoadPrefs().PlannerModel != "" {
+		t.Fatalf("clear = %v, saved %q", err, config.LoadPrefs().PlannerModel)
+	}
+}
+
+func TestSetRoleModelRefusesUnknownAndProjectModels(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	writeUserModels(t, testUserModels)
+	cwd := t.TempDir()
+	project := config.ProjectModelsFile(cwd)
+	if err := os.MkdirAll(filepath.Dir(project), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	projectJSON := `{"providers":[{"id":"repo","base_url":"http://127.0.0.1:1","api":"openai-completions",` +
+		`"auth":"none","models":[{"id":"m"}]}]}`
+	if err := os.WriteFile(project, []byte(projectJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := llm.NewRegistry(cwd, llm.Provider{})
+	b := newWebBackend(webBackendConfig{version: "test", models: sharedModels(reg)})
+	for _, ref := range []string{"missing/model", "repo/m"} {
+		_, err := b.SetRoleModel(context.Background(), config.RolePlanner, ref)
+		var refusal *web.Refusal
+		if !errors.As(err, &refusal) {
+			t.Errorf("%s: err = %v, want a refusal", ref, err)
+		}
+	}
+	if config.LoadPrefs().PlannerModel != "" {
+		t.Fatalf("saved %q", config.LoadPrefs().PlannerModel)
+	}
+}

@@ -74,6 +74,10 @@ type Meta struct {
 	// named, in the "provider/id" form the wire uses. Empty when nothing is
 	// authenticated, which is a state the page has to be able to show.
 	DefaultModel string `json:"defaultModel"`
+	// PlannerModel and ImplementerModel are what ticket planner and implementation runs
+	// open; empty means they take the default.
+	PlannerModel     string `json:"plannerModel"`
+	ImplementerModel string `json:"implementerModel"`
 }
 
 // ErrNoBackend is returned by New when Config carries no Backend. A daemon

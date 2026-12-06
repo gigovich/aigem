@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gigovich/aigem/internal/auth"
@@ -31,6 +32,7 @@ import (
 func (b *webBackend) Models(context.Context) ([]web.Model, error) {
 	models := b.models.Load()
 	def := preferredModelRef(models)
+	planner, implementer := roleModelRef(models, config.RolePlanner), roleModelRef(models, config.RoleImplementer)
 	infos := models.Models()
 	// One call rather than one per model: the answer differs per model, because
 	// an OAuth subscription covers some of a provider's models and not others,
@@ -48,32 +50,43 @@ func (b *webBackend) Models(context.Context) ([]web.Model, error) {
 		trusted := models.Trusted(p.ID, info.ID)
 		m := webModel(info)
 		m.NeedsAuth, m.Authenticated, m.Default = p.NeedsAuth(), usable[info.Ref()], info.Ref() == def
+		m.Planner, m.Implementer = info.Ref() == planner, info.Ref() == implementer
 		m.Project, m.Removable = !trusted, trusted && p.ID != llm.LocalProviderID
 		out = append(out, m)
 	}
 	return out, nil
 }
 
-func (b *webBackend) SetDefaultModel(_ context.Context, ref string) (web.Model, error) {
+// openableModel is ref as the wire shows it, refused when it is not configured
+// or cannot be opened now.
+func (b *webBackend) openableModel(ref string) (web.Model, *llm.Registry, error) {
 	// The reference is the client's, so the reason it cannot be resolved is
 	// written here rather than passed through: the resolver's own errors name
 	// providers and, through the credential store, absolute paths.
 	models := b.models.Load()
 	p, info, err := models.Resolve(ref)
 	if err != nil {
-		return web.Model{}, web.Refuse(fmt.Errorf("no model called %q is configured", ref))
+		return web.Model{}, nil, web.Refuse(fmt.Errorf("no model called %q is configured", ref))
 	}
 	if _, _, _, err := auth.OpenModel(models, info.Ref(), defaultMaxTokens); err != nil {
 		slog.Warn("a model could not be opened", "ref", info.Ref(), "err", err)
-		return web.Model{}, web.Refuse(fmt.Errorf(
+		return web.Model{}, nil, web.Refuse(fmt.Errorf(
 			"%s is not signed in; sign in to %s first", info.Ref(), p.ID))
 	}
-	ref = info.Ref()
-	out := web.Model{
-		Ref: ref, Provider: p.ID, Name: info.Name, ContextWindow: info.ContextWindow,
+	return web.Model{
+		Ref: info.Ref(), Provider: p.ID, Name: info.Name, ContextWindow: info.ContextWindow,
 		MaxTokens: info.MaxTokens, Reasoning: info.Reasoning, NeedsAuth: p.NeedsAuth(),
-		Authenticated: true, Default: true,
+		Authenticated: true,
+	}, models, nil
+}
+
+func (b *webBackend) SetDefaultModel(_ context.Context, ref string) (web.Model, error) {
+	out, _, err := b.openableModel(ref)
+	if err != nil {
+		return web.Model{}, err
 	}
+	out.Default = true
+	ref = out.Ref
 	// Setting the default to what is already *saved* changes nothing, and must
 	// not look as though it did: every repeat would otherwise be a durable
 	// write, a line in the activity feed and a message to every open tab, which
@@ -89,6 +102,36 @@ func (b *webBackend) SetDefaultModel(_ context.Context, ref string) (web.Model, 
 	}
 	b.recordActivity(web.Activity{Kind: "model.default", Text: "Default model changed to " + ref})
 	b.publish("model.default", out)
+	return out, nil
+}
+
+// SetRoleModel saves the model ticket runs of role open. Like the default, a
+// repeat of what is saved writes and announces nothing.
+func (b *webBackend) SetRoleModel(_ context.Context, role, ref string) (web.Model, error) {
+	var out web.Model
+	if ref != "" {
+		m, models, err := b.openableModel(ref)
+		if err != nil {
+			return web.Model{}, err
+		}
+		if !models.Trusted(m.Provider, strings.TrimPrefix(m.Ref, m.Provider+"/")) {
+			return web.Model{}, web.Refuse(fmt.Errorf("%s is declared only by a project; add it first", m.Ref))
+		}
+		out, ref = m, m.Ref
+	}
+	if config.RoleModel(config.LoadPrefs(), role) == ref {
+		return out, nil
+	}
+	if err := config.SaveRoleModelPref(role, ref); err != nil {
+		return web.Model{}, err
+	}
+	name := strings.ToUpper(role[:1]) + role[1:] + " model"
+	text := name + " changed to " + ref
+	if ref == "" {
+		text = name + " cleared"
+	}
+	b.recordActivity(web.Activity{Kind: "model.role", Text: text})
+	b.publish("model.role", out)
 	return out, nil
 }
 
