@@ -28,8 +28,8 @@ const ticketRule = "Work in this worktree. When the work is complete, call ticke
 
 var ErrNoWorktree = errors.New("runner: no such worktree")
 
-// startingRefusal refuses a ticket another Start holds, so the dispatcher can leave a person's
-// Run in flight alone instead of blocking the ticket.
+// startingRefusal refuses a ticket another Start holds, or whose last run is in a turn, so the
+// dispatcher retries it later instead of blocking the ticket.
 type startingRefusal struct{ *TicketRefusal }
 
 func (e startingRefusal) Unwrap() error { return e.TicketRefusal }
@@ -146,10 +146,21 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 	switch {
 	case tk.Status == TicketRunning:
 		return RunView{}, refuse("%s is already running", id)
-	case len(tk.Runs) > 0 && t.live(tk.Runs[len(tk.Runs)-1]):
-		return RunView{}, refuse("%s has a live run %s; stop it first", id, tk.Runs[len(tk.Runs)-1])
 	case !tk.Runnable:
 		return RunView{}, refuse("%s is not runnable", id)
+	}
+	// A run the ticket left live is closed for a new one that reads the ticket and its discussion;
+	// one in the middle of a turn is refused until the turn ends.
+	if n := len(tk.Runs); n > 0 {
+		if v, err := t.runs.Get(tk.Runs[n-1]); err == nil && v.Live {
+			if v.Running {
+				return RunView{}, startingRefusal{&TicketRefusal{
+					Reason: id + "'s run " + v.ID + " is still working; try again when its turn ends"}}
+			}
+			if err := t.Stop(v.ID); err != nil && !errors.Is(err, ErrRunClosed) && !errors.Is(err, ErrNoRun) {
+				return RunView{}, err
+			}
+		}
 	}
 	pl, err := t.place(ctx, project, tk.Ticket)
 	if err != nil {

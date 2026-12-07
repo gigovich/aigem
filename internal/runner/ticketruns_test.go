@@ -893,17 +893,50 @@ func TestATicketThatLeftRunningDuringTheCheckIsNotMerged(t *testing.T) {
 	}
 }
 
-func TestRunRefusesATicketWhoseLastRunIsLive(t *testing.T) {
+func TestRunClosesTheIdleRunATicketLeftAndStartsANewOne(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("stuck")
 	f.script.then(say("Stuck."))
-	v := f.start(id)
+	old := f.start(id)
 	f.next(id, 0)
 	if _, err := f.tickets.Update(f.project, id, TicketPatch{Status: ptr(TicketReady)}); err != nil {
 		t.Fatal(err)
 	}
+	f.script.then(edit(filepath.Join(f.worktree(id), "fix.txt"), "fixed\n", done("Fixed.")), say("Done."))
+	v := f.start(id)
+	got := f.next(id, 1)
+	if rv, _ := f.runs.Get(old.ID); rv.Live {
+		t.Error("the old run is still live")
+	}
+	if got.Status != TicketDone || len(got.Comments) != 2 || !slices.Equal(got.Runs, []string{old.ID, v.ID}) {
+		t.Fatalf("ticket = %s, runs %v, comments %d", got.Status, got.Runs, len(got.Comments))
+	}
+}
+
+func TestRunWaitsForARunInTheMiddleOfAPersonsTurn(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("stuck")
+	f.script.then(say("Stuck."))
+	old := f.start(id)
+	f.next(id, 0)
+	if _, err := f.tickets.Update(f.project, id, TicketPatch{Status: ptr(TicketOpen)}); err != nil {
+		t.Fatal(err)
+	}
+	f.script.then(hold())
+	if err := f.runs.Apply(old.ID, RunOp{Op: OpSubmit, Text: "Look again."}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(old.ID); return rv.Running })
+	if _, err := f.tickets.Update(f.project, id, TicketPatch{Status: ptr(TicketReady)}); err != nil {
+		t.Fatal(err)
+	}
 	_, err := f.tr.Start(context.Background(), f.project, id)
-	refusal(t, err, id+" has a live run "+v.ID+"; stop it first")
+	if !errors.As(err, new(startingRefusal)) {
+		t.Fatalf("Start = %v, want a starting refusal", err)
+	}
+	if rv, _ := f.runs.Get(old.ID); !rv.Live || !rv.Running {
+		t.Fatal("the person's turn was ended")
+	}
 }
 
 func TestAChildRepositoryWorktreeLeavesTheRootCheckoutClean(t *testing.T) {

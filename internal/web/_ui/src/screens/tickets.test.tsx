@@ -689,7 +689,7 @@ test('a blocked ticket whose run says how to unblock it shows those steps first'
   expect(within(note).queryByText('Blocker details')).not.toBeInTheDocument()
 })
 
-test('a blocked ticket whose run is still live is answered in that run', async () => {
+test('a blocked ticket whose run is still live offers a reply in the run or a fresh run', async () => {
   await openTask(
     'TCK-4',
     [
@@ -703,8 +703,9 @@ test('a blocked ticket whose run is still live is answered in that run', async (
     [{ ...RUN5, running: false }],
   )
   const note = screen.getByRole('note', { name: 'Why it is blocked' })
-  expect(note).toHaveTextContent('Reply in the run on the Runs tab. It continues where it stopped.')
-  expect(note).not.toHaveTextContent('Mark ready')
+  expect(note).toHaveTextContent(
+    'Reply in the run on the Runs tab to continue where it stopped, or write in Discussion and use Mark ready',
+  )
 })
 
 test('a blocked draft subticket offers no action and shows its blocker open', async () => {

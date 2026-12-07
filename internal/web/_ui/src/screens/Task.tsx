@@ -99,7 +99,8 @@ function Blocked({
     </>
   ) : live ? (
     <>
-      Reply in the run on the <strong>Runs</strong> tab. It continues where it stopped.
+      Reply in the run on the <strong>Runs</strong> tab to continue where it stopped, or write in{' '}
+      <strong>Discussion</strong> and use <strong>Mark ready</strong> and <strong>Run</strong> to start a fresh run.
     </>
   ) : (
     <>

@@ -485,9 +485,11 @@ reused, so a ticket blocked by a restart continues where it stopped. The daemon 
 ticket, the discussion and the rule: call `ticket_done` with a summary when the work is
 complete.
 
-"Run" is refused while the ticket's last run is still live ("<id> has a live run <run>; stop
-it first"), so a ticket never has two live runs in one worktree. Only the ticket's last run can
-start or finish it; an older run's turn ends change nothing.
+"Run" on a ticket whose last run is still live closes that run first, without a comment, and
+starts a new one that reads the ticket and its discussion, so a ticket never has two live runs
+in one worktree. A run in the middle of a turn is not closed: the start is refused until the
+turn ends. Only the ticket's last run can start or finish it; an older run's turn ends
+change nothing.
 
 The agent's tools are rooted at the worktree; that is all the sandbox does. The repository's
 check runs code the agent wrote there (tests, build scripts) with the daemon's rights and no
@@ -523,8 +525,8 @@ runs with chats. Activity: `ticket.done` and `ticket.blocked`.
 
 A blocked ticket's page starts with what a person must do: the run's last message when it has
 `**To unblock:**` steps, otherwise plain steps with the full message folded under "Blocker
-details". The last step says how to go on: reply in the run while it is live, "Retry merge"
-for a blocked merge, else "Mark ready" and "Run".
+details". The last step says how to go on: reply in the run while it is live (or "Mark ready"
+and "Run" for a fresh run), "Retry merge" for a blocked merge, else "Mark ready" and "Run".
 
 ## Planner
 
@@ -574,7 +576,7 @@ itself cannot make (a path in the way of the worktree, not a git checkout) moves
 project env that does not load, the model) is not the ticket's fault and blocks nothing: the
 dispatcher logs it and holds until the next 30 second tick, but the other projects in that pass
 still start. A full daemon (32 live runs) ends the pass. A ticket moved back to `ready` while
-its run is still live is blocked again with the live-run reason. Pause stops new starts;
+its run is still live gets a new run, as with "Run", once that run is not in a turn. Pause stops new starts;
 lowering the slots stops nothing.
 
 A ticket run edits files in its worktree but has no `bash` by default, so it cannot run tests.
