@@ -109,6 +109,25 @@ func TestEvictPreservesStructureAndDedups(t *testing.T) {
 	}
 }
 
+func TestEvictKeepsEveryPartOfAFileReadInRanges(t *testing.T) {
+	msgs := []llm.Message{
+		usr("goal"),
+		call("r1", "read_file", `{"path":"a.go"}`),
+		toolRes("r1", "read_file", "part one"),
+		call("r2", "read_file", `{"path":"a.go","offset":600}`),
+		toolRes("r2", "read_file", "part two"),
+		call("r3", "read_file", `{"path":"a.go","offset":1}`),
+		toolRes("r3", "read_file", "part one again"),
+	}
+	out, _ := evictToolResults(msgs, 4, len(msgs))
+	if !strings.HasPrefix(out[2].Content, "[output elided") {
+		t.Fatalf("a repeated read of the same range should be elided, got %q", out[2].Content)
+	}
+	if out[4].Content != "part two" || out[6].Content != "part one again" {
+		t.Fatal("a read of another range of the same file was elided")
+	}
+}
+
 func TestEvictHonorsKeepWindow(t *testing.T) {
 	msgs := sample()
 	out, _ := evictToolResults(msgs, 1, len(msgs)) // keep only the most recent tool result

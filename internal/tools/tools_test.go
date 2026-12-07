@@ -552,6 +552,62 @@ func TestReadFileNumbersLines(t *testing.T) {
 	}
 }
 
+func TestReadFileReadsALineRange(t *testing.T) {
+	dir := t.TempDir()
+	r, err := NewRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 2, "limit": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "    2| two\n    3| three\n\n... [lines 2-3 of 4. To read on, call read_file with offset=4.]"
+	if out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+	if out, _ := run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 4}); out != "    4| four\n" {
+		t.Fatalf("the last line read alone = %q", out)
+	}
+	if _, err := run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 5}); err == nil ||
+		!strings.Contains(err.Error(), "has 4 lines") {
+		t.Fatalf("an offset past the end should say how long the file is, got %v", err)
+	}
+}
+
+func TestReadFileStopsAtTheSizeCapAndSaysWhereToGoOn(t *testing.T) {
+	dir := t.TempDir()
+	r, err := NewRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("x", 99) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "big.txt"), []byte(strings.Repeat(line, 1000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, r, "read_file", map[string]any{"path": "big.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := readChunkBytes / len(line)
+	if !strings.HasSuffix(out, fmt.Sprintf("[lines 1-%d of 1000. To read on, call read_file with offset=%d.]", shown, shown+1)) {
+		t.Fatalf("missing the note on where to go on: %q", out[len(out)-120:])
+	}
+	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(strings.Repeat("y", 2*readChunkBytes)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, r, "read_file", map[string]any{"path": "long.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > readChunkBytes+100 || !strings.Contains(out, "[line truncated]") {
+		t.Fatalf("a line longer than the cap must be cut, got %d bytes", len(out))
+	}
+}
+
 // A model that copies old_string straight from read_file output keeps the
 // line-number gutter; edit_file must strip it, match, and write clean content.
 func TestEditFileToleratesLineGutter(t *testing.T) {

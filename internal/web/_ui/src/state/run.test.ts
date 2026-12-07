@@ -290,3 +290,20 @@ test('an assistant message with nothing in it is not a row', () => {
   expect(toRow(ev(2, EventKind.AssistantMessage, { text: '  \n' }))).toBeNull()
   expect(toRow(ev(3, EventKind.AssistantMessage, { text: 'hi' }))).not.toBeNull()
 })
+
+test('thinking streamed a token at a time is one closed row per thought', () => {
+  const view = applyAll(emptyRun(), [
+    ev(1, EventKind.Reasoning, { text: 'Let' }),
+    ev(2, EventKind.Usage, { tokens: 10 }),
+    ev(3, EventKind.Reasoning, { text: "'s look" }),
+    ev(4, EventKind.Reasoning, { text: 'Sub', run_id: 'call-1' }),
+    ev(5, EventKind.ToolStart, { name: 'grep' }),
+    ev(6, EventKind.Reasoning, { text: 'Next' }),
+  ])
+  expect(view.rows.map((r) => [r.text, r.fold ?? false])).toEqual([
+    ["Let's look", true],
+    ['Sub', true],
+    ['grep', false],
+    ['Next', true],
+  ])
+})

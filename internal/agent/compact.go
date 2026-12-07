@@ -76,8 +76,8 @@ func safeBoundary(msgs []llm.Message, keepTurns int) int {
 	return b
 }
 
-// readPaths maps a tool_call ID to the "path" argument of a read_file call, by
-// scanning assistant tool_calls. Used by stage-2 dedup.
+// readPaths maps a tool_call ID to what a read_file call read, its path and line range, by
+// scanning assistant tool_calls. Used by stage-2 dedup, so two parts of one file are both kept.
 func readPaths(msgs []llm.Message) map[string]string {
 	out := map[string]string{}
 	for _, m := range msgs {
@@ -86,10 +86,12 @@ func readPaths(msgs []llm.Message) map[string]string {
 				continue
 			}
 			var a struct {
-				Path string `json:"path"`
+				Path   string `json:"path"`
+				Offset int    `json:"offset"`
+				Limit  int    `json:"limit"`
 			}
 			if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
-				out[tc.ID] = a.Path
+				out[tc.ID] = fmt.Sprintf("%s:%d:%d", a.Path, max(a.Offset, 1), a.Limit)
 			}
 		}
 	}
@@ -98,7 +100,7 @@ func readPaths(msgs []llm.Message) map[string]string {
 
 // evictToolResults performs stage 1 (drop tool outputs older than the keepTools
 // window) and stage 2 (drop every read_file output but the latest read of each
-// path). Results at index >= protectFrom are kept verbatim, so the recent
+// path and line range). Results at index >= protectFrom are kept verbatim, so the recent
 // verbatim tail is never touched. It returns a new slice and an estimate of the
 // characters freed; message structure is preserved (only RoleTool.Content
 // changes), so every invariant holds. Already-elided results are left untouched.
@@ -115,7 +117,7 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	keepFrom := len(toolIdx) - keepTools
 
 	paths := readPaths(msgs)
-	// Latest tool-result index per read_file path (the read to keep).
+	// Latest tool-result index per read_file path and range (the read to keep).
 	latestRead := map[string]int{}
 	for _, i := range toolIdx {
 		if p := paths[msgs[i].ToolCallID]; p != "" {

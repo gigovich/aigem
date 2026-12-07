@@ -18,6 +18,10 @@ import (
 
 const maxReadBytes = 256 * 1024
 
+// readChunkBytes caps one read_file answer: about 6k tokens, a tenth of a 64k window, and more
+// than nine in ten source files fit whole.
+const readChunkBytes = 20 * 1024
+
 // bashWaitDelay bounds how long a finished or cancelled command is waited on
 // when something it started in the background still holds the output pipe. The
 // same two seconds internal/hooks uses, and a variable so a test can shrink it.
@@ -62,20 +66,28 @@ func (t *readFile) NeedsConfirm() bool { return false }
 func (t *readFile) Description() string {
 	return "Read a UTF-8 text file. Each line is prefixed with its line number and a '| ' marker so you " +
 		"can cite exact path:line; that 'NNN| ' prefix is NOT part of the file, so do not include it in " +
-		"edit_file old_string (copy only the text after the '| ')."
+		"edit_file old_string (copy only the text after the '| '). One call returns at most about 20 KB; " +
+		"a longer file ends with a note giving the offset to read next. To read only the part you need, " +
+		"pass offset and limit, for example around a line number grep found."
 }
 
 func (t *readFile) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
-		"properties":{"path":{"type":"string","description":"File path relative to the working directory."}},
+		"properties":{
+			"path":{"type":"string","description":"File path relative to the working directory."},
+			"offset":{"type":"integer","description":"First line to read, counted from 1. Default 1."},
+			"limit":{"type":"integer","description":"Most lines to read. Default: up to the size cap."}
+		},
 		"required":["path"]
 	}`)
 }
 
 func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) {
 	var a struct {
-		Path string `json:"path"`
+		Path   string `json:"path"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
@@ -94,13 +106,10 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	if err != nil {
 		return "", t.r.fsLookupError("read", a.Path, false, err)
 	}
-	if len(data) > maxReadBytes {
-		return numberLines(string(data[:maxReadBytes])) + "\n... [truncated]", nil
-	}
 	if len(data) == 0 {
 		return "(empty file)", nil
 	}
-	return numberLines(string(data)), nil
+	return readLines(string(data), a.Path, a.Offset, a.Limit)
 }
 
 // gutterRe matches the "NNN| " line-number gutter that read_file prepends, so
@@ -110,28 +119,45 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 // of the code, which made the model miscount leading tabs and break edits.
 var gutterRe = regexp.MustCompile(`^ *\d+\| `)
 
-// numberLines prefixes each line with a right-aligned line number and a "| "
-// marker, the way editors and other coding agents present files. It helps the
-// model cite accurate path:line and reason about locations; edit_file strips the
-// gutter back off when matching (see stripGutter). A trailing newline is preserved.
-func numberLines(s string) string {
-	lines := strings.Split(s, "\n")
-	trailingNL := len(lines) > 0 && lines[len(lines)-1] == ""
-	if trailingNL {
+// readLines numbers the lines from offset (1-based) on, the way editors and other coding agents
+// present files, so the model can cite exact path:line; edit_file strips the gutter back off when
+// matching (see stripGutter). It stops after limit lines or readChunkBytes and then says where the
+// next read starts. A line longer than the cap is cut.
+func readLines(s, path string, offset, limit int) (string, error) {
+	lines := strings.SplitAfter(s, "\n")
+	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	for i, ln := range lines {
-		lines[i] = fmt.Sprintf("%5d| %s", i+1, ln)
+	first := max(offset, 1)
+	if first > len(lines) {
+		return "", fmt.Errorf("offset %d is past the end of %q, which has %d lines", first, path, len(lines))
 	}
-	out := strings.Join(lines, "\n")
-	if trailingNL {
-		out += "\n"
+	end := len(lines)
+	if limit > 0 {
+		end = min(end, first-1+limit)
 	}
-	return out
+	var b strings.Builder
+	last := first - 1
+	for size := 0; last < end; last++ {
+		ln := lines[last]
+		if size+len(ln) > readChunkBytes {
+			if size > 0 {
+				break
+			}
+			ln = strings.ToValidUTF8(ln[:readChunkBytes], "") + " ... [line truncated]\n"
+		}
+		size += len(ln)
+		fmt.Fprintf(&b, "%5d| %s", last+1, ln)
+	}
+	if last < len(lines) {
+		fmt.Fprintf(&b, "\n... [lines %d-%d of %d. To read on, call read_file with offset=%d.]",
+			first, last, len(lines), last+1)
+	}
+	return b.String(), nil
 }
 
 // stripGutter removes a leading line-number gutter from every line, undoing
-// numberLines so an old_string/new_string the model copied verbatim from
+// readLines so an old_string/new_string the model copied verbatim from
 // read_file output still matches the real (unnumbered) file content.
 func stripGutter(s string) string {
 	lines := strings.Split(s, "\n")

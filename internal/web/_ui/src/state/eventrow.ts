@@ -26,6 +26,8 @@ export type EventRow = {
   mono: boolean
   /** Wraps and renders Markdown: what a person typed, what the agent said. */
   prose: boolean
+  /** The model's thinking: one closed row a person can open. */
+  fold?: boolean
   /** The event this row came from, for the rows that can be opened. */
   event: RunEvent
   /**
@@ -110,7 +112,7 @@ export function toRow(e: RunEvent): EventRow | null {
       if (!e.text?.trim()) return null
       return { ...base, glyph: '', color: MUTED, text: e.text, prose: true }
     case EventKind.Reasoning:
-      return { ...base, glyph: '◇', color: 'var(--agent)', text: e.text ?? '', level: 1 }
+      return { ...base, glyph: '◇', color: 'var(--agent)', text: e.text ?? '', level: 1, fold: true }
     case EventKind.ToolStart:
     case EventKind.SubToolStart:
       return {

@@ -117,7 +117,11 @@ export function apply(view: RunView, e: RunEvent): RunView {
   // Appended in place; see the note on RunView.events.
   view.events.push(e)
   const row = toRow(e)
-  if (row) view.rows.push(row)
+  const prev = view.rows[view.rows.length - 1]
+  if (row && row.fold && prev?.fold && prev.event.run_id === e.run_id) {
+    // A model that streams its thinking sends it a token at a time; one thought is one row.
+    view.rows[view.rows.length - 1] = { ...prev, text: prev.text + row.text }
+  } else if (row) view.rows.push(row)
   const next: RunView = { ...view, seq: Math.max(view.seq, e.seq ?? 0) }
   switch (e.kind) {
     case EventKind.SessionMeta:

@@ -7,7 +7,7 @@ The model can call these. All file paths are sandboxed under `--cwd` - see
 
 | Tool         | Purpose                                                       | Confirmation |
 | ------------ | ------------------------------------------------------------- | ------------ |
-| `read_file`  | Read a text file, line-numbered for precise edits              | no           |
+| `read_file`  | Read a text file, line-numbered; `offset`/`limit` lines, 20 KB per call | no |
 | `write_file` | Create a file or fully replace its contents                   | yes          |
 | `edit_file`  | Replace an exact text fragment in an existing file            | yes          |
 | `list_dir`   | List a directory                                              | no           |
@@ -25,6 +25,10 @@ Not every tool is always present. `web_search` appears once any search backend i
 configured; `open_url` and `browser_action` need the **browser** backend
 specifically, so they are absent when Brave is the provider. `skill` appears only
 when at least one model-invocable skill was discovered.
+
+`read_file` returns at most about 20 KB per call, cut at a line end. A longer file
+ends with `[lines 1-N of M. To read on, call read_file with offset=N+1.]`, and
+`offset` (first line, from 1) with `limit` (line count) reads just the part needed.
 
 `write_file`, `edit_file`, and `bash` prompt for confirmation in the TUI before
 running. For changes to existing files the model uses `edit_file` (exact
