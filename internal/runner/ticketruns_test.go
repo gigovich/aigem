@@ -402,9 +402,9 @@ func TestARunThatKeepsHittingItsRoundLimitBlocksAfterTheCap(t *testing.T) {
 	}
 	f.start(id)
 	got := f.next(id, 0)
-	c := lastComment(got)
+	c, last := lastComment(got), fmt.Sprintf("Still left %d.", maxAutoContinues)
 	if got.Status != TicketBlocked || len(got.Comments) != 1 || !strings.Contains(c, "Work limit reached") ||
-		!strings.Contains(c, "**To unblock:**") || !strings.HasSuffix(c, "Still left 3.") || f.script.left() != 0 {
+		!strings.Contains(c, "**To unblock:**") || !strings.HasSuffix(c, last) || f.script.left() != 0 {
 		t.Fatalf("ticket = %s, %d comments, %q", got.Status, len(got.Comments), c)
 	}
 }

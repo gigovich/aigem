@@ -471,7 +471,7 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 
 // maxAutoContinues is how many times a ticket run that stopped at its model round budget is sent
 // on by itself before its ticket blocks.
-const maxAutoContinues = 3
+const maxAutoContinues = 5
 
 // continueOrBlock sends a run that stopped at its round budget on with a new turn, or blocks its
 // ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person

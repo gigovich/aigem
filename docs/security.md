@@ -51,7 +51,7 @@ for a short wrap-up - what it did and what is left - and returns that; the other
 three return a canned `Budget exhausted: ...` line - as does the model-round case
 if the wrap-up call fails. A stop during the wrap-up ends the turn as
 interrupted. A ticket run continues by itself after the model-round cap,
-at most 3 times (see [runs on tickets](web.md#runs-on-tickets)).
+at most 5 times, so at most 240 rounds without a reply (see [runs on tickets](web.md#runs-on-tickets)).
 
 For `-p`, tune them with `--turn-timeout`, `--max-model-rounds`,
 `--max-tool-calls`, and `--max-repeat-tool-calls`, or set a value to `0` to
