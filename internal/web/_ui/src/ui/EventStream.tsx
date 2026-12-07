@@ -34,7 +34,7 @@ const Row = memo(function Row({
         {r.glyph}
       </span>
       <div className="flex min-w-0 items-baseline gap-2" style={{ paddingLeft: `${r.level * 0.875}rem` }}>
-        {r.fold ? (
+        {r.thinking ? (
           <details className="min-w-0 text-fg-muted">
             <summary className="cursor-pointer">Thinking</summary>
             <p className="m-0 mt-0.5 whitespace-pre-wrap">{r.text.trim()}</p>

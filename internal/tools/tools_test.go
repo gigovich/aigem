@@ -569,8 +569,9 @@ func TestReadFileReadsALineRange(t *testing.T) {
 	if out != want {
 		t.Fatalf("got %q, want %q", out, want)
 	}
-	if out, _ := run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 4}); out != "    4| four\n" {
-		t.Fatalf("the last line read alone = %q", out)
+	out, err = run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 4})
+	if err != nil || out != "    4| four\n" {
+		t.Fatalf("the last line read alone = %q, %v", out, err)
 	}
 	if _, err := run(t, r, "read_file", map[string]any{"path": "a.txt", "offset": 5}); err == nil ||
 		!strings.Contains(err.Error(), "has 4 lines") {
@@ -592,9 +593,20 @@ func TestReadFileStopsAtTheSizeCapAndSaysWhereToGoOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown := readChunkBytes / len(line)
-	if !strings.HasSuffix(out, fmt.Sprintf("[lines 1-%d of 1000. To read on, call read_file with offset=%d.]", shown, shown+1)) {
+	shown := readChunkBytes / len("    1| "+line)
+	want := fmt.Sprintf("[lines 1-%d of 1000. To read on, call read_file with offset=%d.]", shown, shown+1)
+	if !strings.HasSuffix(out, want) {
 		t.Fatalf("missing the note on where to go on: %q", out[len(out)-120:])
+	}
+	if err := os.WriteFile(filepath.Join(dir, "short.txt"), []byte(strings.Repeat("a\n", 20000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, r, "read_file", map[string]any{"path": "short.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > readChunkBytes+100 {
+		t.Fatalf("short lines must count their line numbers against the cap, got %d bytes", len(out))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(strings.Repeat("y", 2*readChunkBytes)), 0o644); err != nil {
 		t.Fatal(err)

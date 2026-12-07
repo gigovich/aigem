@@ -93,7 +93,7 @@ window. That window comes from the selected model and follows a `/model` switch;
    kept, and the most recent `--compact-keep-tools` results plus the verbatim tail
    stay intact.
 2. The same pass drops duplicate `read_file` outputs, keeping only the latest read
-   of a path and line range.
+   of a path and line range, and any read of a file edited since.
 3. At `--compact-at-pct` (default 70%) older turns are summarized into a single
    `<summary>` message, preserving the system prompt, the original goal, and the
    most recent `--compact-keep-turns` messages verbatim.

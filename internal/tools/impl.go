@@ -18,8 +18,7 @@ import (
 
 const maxReadBytes = 256 * 1024
 
-// readChunkBytes caps one read_file answer: about 6k tokens, a tenth of a 64k window, and more
-// than nine in ten source files fit whole.
+// readChunkBytes caps what one read_file call returns, line numbers included: about 6k tokens.
 const readChunkBytes = 20 * 1024
 
 // bashWaitDelay bounds how long a finished or cancelled command is waited on
@@ -67,8 +66,8 @@ func (t *readFile) Description() string {
 	return "Read a UTF-8 text file. Each line is prefixed with its line number and a '| ' marker so you " +
 		"can cite exact path:line; that 'NNN| ' prefix is NOT part of the file, so do not include it in " +
 		"edit_file old_string (copy only the text after the '| '). One call returns at most about 20 KB; " +
-		"a longer file ends with a note giving the offset to read next. To read only the part you need, " +
-		"pass offset and limit, for example around a line number grep found."
+		"a longer file ends with a note giving the offset to read next, and a longer line is cut. To read " +
+		"only the part you need, pass offset and limit, for example around a line number grep found."
 }
 
 func (t *readFile) Schema() json.RawMessage {
@@ -77,7 +76,7 @@ func (t *readFile) Schema() json.RawMessage {
 		"properties":{
 			"path":{"type":"string","description":"File path relative to the working directory."},
 			"offset":{"type":"integer","description":"First line to read, counted from 1. Default 1."},
-			"limit":{"type":"integer","description":"Most lines to read. Default: up to the size cap."}
+			"limit":{"type":"integer","description":"Maximum number of lines to read. Default: up to the size cap."}
 		},
 		"required":["path"]
 	}`)
@@ -139,7 +138,7 @@ func readLines(s, path string, offset, limit int) (string, error) {
 	var b strings.Builder
 	last := first - 1
 	for size := 0; last < end; last++ {
-		ln := lines[last]
+		ln := fmt.Sprintf("%5d| %s", last+1, lines[last])
 		if size+len(ln) > readChunkBytes {
 			if size > 0 {
 				break
@@ -147,7 +146,7 @@ func readLines(s, path string, offset, limit int) (string, error) {
 			ln = strings.ToValidUTF8(ln[:readChunkBytes], "") + " ... [line truncated]\n"
 		}
 		size += len(ln)
-		fmt.Fprintf(&b, "%5d| %s", last+1, ln)
+		b.WriteString(ln)
 	}
 	if last < len(lines) {
 		fmt.Fprintf(&b, "\n... [lines %d-%d of %d. To read on, call read_file with offset=%d.]",

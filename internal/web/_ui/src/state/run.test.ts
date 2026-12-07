@@ -300,7 +300,7 @@ test('thinking streamed a token at a time is one closed row per thought', () => 
     ev(5, EventKind.ToolStart, { name: 'grep' }),
     ev(6, EventKind.Reasoning, { text: 'Next' }),
   ])
-  expect(view.rows.map((r) => [r.text, r.fold ?? false])).toEqual([
+  expect(view.rows.map((r) => [r.text, r.thinking ?? false])).toEqual([
     ["Let's look", true],
     ['Sub', true],
     ['grep', false],

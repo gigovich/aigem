@@ -128,6 +128,25 @@ func TestEvictKeepsEveryPartOfAFileReadInRanges(t *testing.T) {
 	}
 }
 
+func TestEvictDropsAReadOfAFileEditedSince(t *testing.T) {
+	msgs := []llm.Message{
+		usr("goal"),
+		call("r1", "read_file", `{"path":"a.go"}`),
+		toolRes("r1", "read_file", "before the edit"),
+		call("e1", "edit_file", `{"path":"a.go","old_string":"x","new_string":"y"}`),
+		toolRes("e1", "edit_file", "ok"),
+		call("r2", "read_file", `{"path":"a.go","offset":10,"limit":5}`),
+		toolRes("r2", "read_file", "after the edit"),
+	}
+	out, _ := evictToolResults(msgs, 4, len(msgs))
+	if !strings.HasPrefix(out[2].Content, "[output elided") {
+		t.Fatalf("a read made before an edit of the file should be elided, got %q", out[2].Content)
+	}
+	if out[6].Content != "after the edit" {
+		t.Fatal("a read made after the edit was elided")
+	}
+}
+
 func TestEvictHonorsKeepWindow(t *testing.T) {
 	msgs := sample()
 	out, _ := evictToolResults(msgs, 1, len(msgs)) // keep only the most recent tool result

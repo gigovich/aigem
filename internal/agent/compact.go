@@ -76,34 +76,40 @@ func safeBoundary(msgs []llm.Message, keepTurns int) int {
 	return b
 }
 
-// readPaths maps a tool_call ID to what a read_file call read, its path and line range, by
-// scanning assistant tool_calls. Used by stage-2 dedup, so two parts of one file are both kept.
-func readPaths(msgs []llm.Message) map[string]string {
-	out := map[string]string{}
-	for _, m := range msgs {
+type fileRead struct{ path, key string }
+
+// fileCalls returns each read_file call by tool_call ID, keyed "path:offset:limit" for stage-2
+// dedup, and the index of the last message that edits or writes each path.
+func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
+	reads, edited := map[string]fileRead{}, map[string]int{}
+	for i, m := range msgs {
 		for _, tc := range m.ToolCalls {
-			if tc.Function.Name != "read_file" {
-				continue
-			}
 			var a struct {
 				Path   string `json:"path"`
 				Offset int    `json:"offset"`
 				Limit  int    `json:"limit"`
 			}
-			if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
-				out[tc.ID] = fmt.Sprintf("%s:%d:%d", a.Path, max(a.Offset, 1), a.Limit)
+			if json.Unmarshal([]byte(tc.Function.Arguments), &a) != nil || a.Path == "" {
+				continue
+			}
+			switch tc.Function.Name {
+			case "read_file":
+				reads[tc.ID] = fileRead{a.Path, fmt.Sprintf("%s:%d:%d", a.Path, max(a.Offset, 1), max(a.Limit, 0))}
+			case "edit_file", "write_file":
+				edited[a.Path] = i
 			}
 		}
 	}
-	return out
+	return reads, edited
 }
 
 // evictToolResults performs stage 1 (drop tool outputs older than the keepTools
 // window) and stage 2 (drop every read_file output but the latest read of each
-// path and line range). Results at index >= protectFrom are kept verbatim, so the recent
-// verbatim tail is never touched. It returns a new slice and an estimate of the
-// characters freed; message structure is preserved (only RoleTool.Content
-// changes), so every invariant holds. Already-elided results are left untouched.
+// path and line range, and every read of a path edited since). Results at index
+// >= protectFrom are kept verbatim, so the recent verbatim tail is never
+// touched. It returns a new slice and an estimate of the characters freed;
+// message structure is preserved (only RoleTool.Content changes), so every
+// invariant holds. Already-elided results are left untouched.
 func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Message, int) {
 	if keepTools < 0 {
 		keepTools = 0
@@ -116,12 +122,11 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	}
 	keepFrom := len(toolIdx) - keepTools
 
-	paths := readPaths(msgs)
-	// Latest tool-result index per read_file path and range (the read to keep).
+	reads, edited := fileCalls(msgs)
 	latestRead := map[string]int{}
 	for _, i := range toolIdx {
-		if p := paths[msgs[i].ToolCallID]; p != "" {
-			latestRead[p] = i
+		if r, ok := reads[msgs[i].ToolCallID]; ok {
+			latestRead[r.key] = i
 		}
 	}
 
@@ -132,8 +137,8 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 		if i >= protectFrom {
 			continue
 		}
-		p := paths[out[i].ToolCallID]
-		staleRead := p != "" && latestRead[p] != i
+		r, isRead := reads[out[i].ToolCallID]
+		staleRead := isRead && (latestRead[r.key] != i || edited[r.path] > i)
 		oldResult := pos < keepFrom
 		if !staleRead && !oldResult {
 			continue
