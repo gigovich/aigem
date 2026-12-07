@@ -76,10 +76,14 @@ func safeBoundary(msgs []llm.Message, keepTurns int) int {
 	return b
 }
 
-type fileRead struct{ path, key string }
+type fileRead struct {
+	path, key string
+	at        int
+}
 
 // fileCalls returns each read_file call by tool_call ID, keyed "path:offset:limit" for stage-2
-// dedup, and the index of the last message that edits or writes each path.
+// dedup, with the index of the message that made it, and the index of the last message that edits
+// or writes each path.
 func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 	reads, edited := map[string]fileRead{}, map[string]int{}
 	for i, m := range msgs {
@@ -92,11 +96,12 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 			if json.Unmarshal([]byte(tc.Function.Arguments), &a) != nil || a.Path == "" {
 				continue
 			}
+			p := filepath.Clean(a.Path)
 			switch tc.Function.Name {
 			case "read_file":
-				reads[tc.ID] = fileRead{a.Path, fmt.Sprintf("%s:%d:%d", a.Path, max(a.Offset, 1), max(a.Limit, 0))}
+				reads[tc.ID] = fileRead{p, fmt.Sprintf("%s:%d:%d", p, max(a.Offset, 1), max(a.Limit, 0)), i}
 			case "edit_file", "write_file":
-				edited[a.Path] = i
+				edited[p] = i
 			}
 		}
 	}
@@ -138,7 +143,8 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 			continue
 		}
 		r, isRead := reads[out[i].ToolCallID]
-		staleRead := isRead && (latestRead[r.key] != i || edited[r.path] > i)
+		at, wasEdited := edited[r.path]
+		staleRead := isRead && (latestRead[r.key] != i || (wasEdited && at >= r.at))
 		oldResult := pos < keepFrom
 		if !staleRead && !oldResult {
 			continue

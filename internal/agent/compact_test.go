@@ -147,6 +147,22 @@ func TestEvictDropsAReadOfAFileEditedSince(t *testing.T) {
 	}
 }
 
+func TestEvictDropsAReadMadeInTheSameBatchAsAnEditOfTheFile(t *testing.T) {
+	msgs := []llm.Message{
+		usr("goal"),
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+			{ID: "r1", Type: "function", Function: llm.FunctionCall{Name: "read_file", Arguments: `{"path":"./a.go"}`}},
+			{ID: "e1", Type: "function", Function: llm.FunctionCall{Name: "write_file", Arguments: `{"path":"a.go"}`}},
+		}},
+		toolRes("r1", "read_file", "old or new, nobody knows"),
+		toolRes("e1", "write_file", "ok"),
+	}
+	out, _ := evictToolResults(msgs, 4, len(msgs))
+	if !strings.HasPrefix(out[2].Content, "[output elided") {
+		t.Fatalf("a read racing an edit of the same file should be elided, got %q", out[2].Content)
+	}
+}
+
 func TestEvictHonorsKeepWindow(t *testing.T) {
 	msgs := sample()
 	out, _ := evictToolResults(msgs, 1, len(msgs)) // keep only the most recent tool result
