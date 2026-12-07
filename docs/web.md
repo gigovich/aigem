@@ -576,8 +576,8 @@ itself cannot make (a path in the way of the worktree, not a git checkout) moves
 project env that does not load, the model) is not the ticket's fault and blocks nothing: the
 dispatcher logs it and holds until the next 30 second tick, but the other projects in that pass
 still start. A full daemon (32 live runs) ends the pass. A ticket moved back to `ready` while
-its run is still live gets a new run, as with "Run", once that run is not in a turn. Pause stops new starts;
-lowering the slots stops nothing.
+its run is still live gets a new run, as with "Run", once that run is not in a turn. Pause
+stops new starts; lowering the slots stops nothing.
 
 A ticket run edits files in its worktree but has no `bash` by default, so it cannot run tests.
 The **Shell** switch on the Tickets screen (`shell` on the project) gives the project's ticket
