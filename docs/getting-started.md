@@ -139,8 +139,10 @@ and `-v` do the same but only as the first argument.
 
 The `--compact-at-pct` default, and the value every `aigem web` run uses (chats, ticket and
 plan runs), comes from `compactAtPct` in `~/.config/aigem/settings.json`, for example
-`{"compactAtPct": 60}`. It must be 1-80; otherwise 70 is used. `aigem web` reads it when a
-run starts, so no restart is needed. Subagents are not compacted.
+`{"compactAtPct": 60}`. It must be 50-80, otherwise 70 is used: below 50 summaries would replace
+the cheaper eviction, above 80 the hard trim at 85% acts first. `aigem web` reads it when a run
+starts, so no restart is needed; an open chat keeps the value it started with. Subagents are not
+compacted.
 
 ### Unattended turn budgets
 

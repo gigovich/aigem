@@ -224,7 +224,7 @@ func main() {
 		"trust this project's current local skill definitions")
 	compactAuto := flag.Bool("compact-auto", true, "enable automatic context compaction")
 	compactAtPct := flag.Int("compact-at-pct", config.CompactAtPct(),
-		"context % at which to summarize (stage 3); default: compactAtPct in settings.json, else 70")
+		"context % at which to summarize (stage 3); compactAtPct in settings.json sets the default")
 	evictAtPct := flag.Int("evict-at-pct", 50, "context % at which to evict old tool output (stage 1+2)")
 	keepTurns := flag.Int("compact-keep-turns", 10, "recent user turns kept verbatim across summarization")
 	keepTools := flag.Int("compact-keep-tools", 4, "recent tool results kept verbatim during eviction")

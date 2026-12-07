@@ -94,10 +94,9 @@ window. That window comes from the selected model and follows a `/model` switch;
    stay intact.
 2. The same pass drops duplicate `read_file` outputs, keeping only the latest read
    of a path and line range, and any read of a file edited since.
-3. At `--compact-at-pct` (default 70%, or `compactAtPct` in `~/.config/aigem/settings.json`)
-   older turns are summarized into a single
-   `<summary>` message, preserving the system prompt, the original goal, and the
-   most recent `--compact-keep-turns` messages verbatim.
+3. At `--compact-at-pct` (default 70%, or `compactAtPct` in `~/.config/aigem/settings.json`,
+   50-80) older turns are summarized into a single `<summary>` message, preserving the system
+   prompt, the original goal, and the most recent `--compact-keep-turns` messages verbatim.
 
 `/compact [instructions]` summarizes on demand; optional instructions tell the
 model what to preserve. aigem validates the returned `<summary>` structure before
@@ -106,8 +105,9 @@ with corrective guidance.
 
 Before each summarization the full history is backed up with private `0600`
 permissions to `~/.local/state/aigem/sessions/<id>.precompact-<n>.json`, and a
-`PreCompact` hook fires. An automatic summary first says so in the timeline: "context is N% full,
-auto-compacting at M%". Disable the automatic path with `--compact-auto=false`.
+`PreCompact` hook fires. An automatic summary says so in the timeline:
+"context is over the M% limit, auto-compacting...". Disable the automatic path with
+`--compact-auto=false`.
 
 ## Runaway handling
 

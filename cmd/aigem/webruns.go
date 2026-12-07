@@ -29,7 +29,8 @@ import (
 // The defaults a browser session runs with. They are the flag defaults the
 // terminal uses, stated again rather than shared, because `aigem web` takes no
 // flags for them yet and a daemon that silently ran at a different temperature
-// than the terminal would be a difference nobody could see.
+// than the terminal would be a difference nobody could see. The compaction
+// percent is shared instead, through compactAtPct in settings.json.
 const (
 	webTemp         = 0.3
 	webEvictAt      = 50

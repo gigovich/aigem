@@ -364,8 +364,9 @@ func TestMaybeCompactTriggersByPressure(t *testing.T) {
 	// Tiny window forces high pressure -> summarization runs.
 	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 10, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4})
 	var notices []string
-	ag.maybeCompact(context.Background(), Events{OnNotice: func(s string) { notices = append(notices, s) }})
-	if len(notices) == 0 || !strings.Contains(notices[0], "auto-compacting at 70%") {
+	onNotice := func(s string) { notices = append(notices, s) }
+	ag.maybeCompact(context.Background(), Events{OnNotice: onNotice})
+	if len(notices) == 0 || !strings.Contains(notices[0], "over the 70% limit, auto-compacting") {
 		t.Fatalf("an automatic compaction should say why it ran, got %q", notices)
 	}
 	found := false

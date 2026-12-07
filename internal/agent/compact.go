@@ -30,7 +30,7 @@ type CompactConfig struct {
 func DefaultCompactConfig() CompactConfig {
 	return CompactConfig{
 		Auto:         true,
-		CompactAtPct: 70,
+		CompactAtPct: config.DefaultCompactAtPct,
 		EvictAtPct:   50,
 		KeepTurns:    10,
 		KeepTools:    4,
@@ -420,7 +420,6 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	pct := a.accurateTokens(ctx) * 100 / cfg.CtxSize
 	switch {
 	case cfg.CompactAtPct > 0 && pct >= cfg.CompactAtPct:
-		notice(ev, fmt.Sprintf("context is %d%% full, auto-compacting at %d%%", pct, cfg.CompactAtPct))
 		if _, err := a.compactNow(ctx, "", "auto", ev); err != nil {
 			notice(ev, "auto-compaction failed: "+err.Error())
 		}
@@ -438,7 +437,7 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 
 // fitContextPct caps the share of the context window the conversation may
 // occupy right before a model call; the remainder is headroom for the reply.
-const fitContextPct = 85
+const fitContextPct = 85 // config.MaxCompactAtPct stays below it
 
 // fitContext is the hard backstop that guarantees the next request fits the
 // model context window. maybeCompact's percentage cascade protects a recent
@@ -534,7 +533,11 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 	}
 	a.fireHooks(ctx, hooks.EventPreCompact, hooks.Input{ToolName: trigger, Source: trigger}, ev)
 
-	notice(ev, "compacting context...")
+	if trigger == "auto" {
+		notice(ev, fmt.Sprintf("context is over the %d%% limit, auto-compacting...", cfg.CompactAtPct))
+	} else {
+		notice(ev, "compacting context...")
+	}
 	summary, err := summarize(ctx, a.client, a.temp, toSummarize, instructions, ev)
 	if err != nil {
 		return "", err
