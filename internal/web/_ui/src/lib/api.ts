@@ -166,8 +166,28 @@ export const api = {
     json<Repository[]>(`/api/projects/${encodeURIComponent(id)}/repos`, { signal }),
   tickets: (project: string, signal?: AbortSignal) =>
     json<Ticket[]>(`/api/projects/${encodeURIComponent(project)}/tickets`, { signal }),
-  createTicket: (project: string, req: NewTicket, signal?: AbortSignal) =>
-    json<Ticket>(`/api/projects/${encodeURIComponent(project)}/tickets`, { ...body(req), signal }),
+  /**
+   * A ticket with files rides the multipart contract: one `ticket` field
+   * holding the same JSON, plus repeated `files` parts. Without files the
+   * request stays plain JSON, because that is the smaller of the two and the
+   * one every other caller sends.
+   */
+  createTicket: (
+    project: string,
+    req: NewTicket,
+    files?: File[],
+    signal?: AbortSignal,
+  ) => {
+    const path = `/api/projects/${encodeURIComponent(project)}/tickets`
+    if (!files || files.length === 0) {
+      return json<Ticket>(path, { ...body(req), signal })
+    }
+    const form = new FormData()
+    form.set('ticket', JSON.stringify(req))
+    for (const f of files) form.append('files', f, f.name)
+    // No Content-Type header: the browser has to write the boundary itself.
+    return json<Ticket>(path, { method: 'POST', body: form, signal })
+  },
   updateTicket: (project: string, id: string, patch: TicketPatch, signal?: AbortSignal) =>
     json<Ticket>(`/api/projects/${encodeURIComponent(project)}/tickets/${encodeURIComponent(id)}`, {
       ...body(patch),

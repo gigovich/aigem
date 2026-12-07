@@ -87,6 +87,14 @@ export type Harness = {
   paths: string[]
   /** The bodies of every non-GET request, in order. */
   sent: { path: string; method: string; body: string }[]
+  /**
+   * Every non-GET request's `init`, in order.
+   *
+   * A FormData body is not a string, so `sent` cannot carry it - and jsdom
+   * will not serialize one into a request either. A case that cares about the
+   * parts reads the FormData from here instead.
+   */
+  inits: { path: string; method: string; init: RequestInit }[]
   /** Deliver a control frame, as the daemon would. */
   publish: (type: string, rev: number, data?: unknown) => void
   /** Deliver a run event down the run socket. */
@@ -109,6 +117,7 @@ export function installDaemon(daemon: Daemon = {}): Harness {
   const meta = { ...META, ...daemon.meta }
   const paths: string[] = []
   const sent: { path: string; method: string; body: string }[] = []
+  const inits: { path: string; method: string; init: RequestInit }[] = []
 
   installFakeSocket()
   window.history.replaceState(null, '', daemon.path ?? '/')
@@ -124,6 +133,7 @@ export function installDaemon(daemon: Daemon = {}): Harness {
       const method = init?.method ?? 'GET'
       if (method !== 'GET') {
         sent.push({ path, method, body: typeof init?.body === 'string' ? init.body : '' })
+        inits.push({ path, method, init: init ?? {} })
       }
       const at = (p: string) => path === p || path.startsWith(p + '?')
       const custom = daemon.routes?.[`${method} ${path}`] ?? daemon.routes?.[path]
@@ -160,6 +170,7 @@ export function installDaemon(daemon: Daemon = {}): Harness {
   return {
     paths,
     sent,
+    inits,
     // Wrapped in act: a frame off a socket is state arriving from outside
     // React, which is exactly what act exists to flush.
     publish: (type, rev, data) => act(() => control()?.deliver({ type, rev, data })),
