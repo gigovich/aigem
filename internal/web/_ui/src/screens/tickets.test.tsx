@@ -1,11 +1,12 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import { navigate } from '@/lib/route'
 import type { Run, Ticket } from '@/lib/wire'
 import { selectProject, store } from '@/state/app'
 import { needingYou } from '@/state/tickets'
-import { HOME_PROJECT, mountApp, waitFor } from '@/test/harness'
+import { HOME_PROJECT, mountApp } from '@/test/harness'
+import { MAX_FILES } from './Tickets'
 
 const PRJ = { id: 'PRJ-1', name: 'work', dir: '/home/dev/work' }
 const META_TICKETS = {
@@ -16,7 +17,7 @@ const META_TICKETS = {
 }
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, repo: '', title: `Title ${id}`, body: '', status: 'open', dependsOn: [], by: 'you',
-  comments: [], runs: [], runnable: false, ...extra,
+  comments: [], runs: [], runnable: false, attachments: [], ...extra,
 })
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -129,6 +130,127 @@ test('the new ticket dialog sends the form and shows a refusal', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   const post = h.sent.filter((s) => s.method === 'POST').pop()
   expect(JSON.parse(post!.body)).toMatchObject({ title: 'New one', parent: 'TCK-1' })
+})
+
+// The multipart contract of TCK-12: one `ticket` field holding the same JSON
+// the plain route takes, plus repeated `files` parts. jsdom will not put a
+// FormData into a request body, so the parts are read off the fetch init.
+const png = (name = 'shot.png', bytes = 4) =>
+  new File([new Uint8Array(bytes)], name, { type: 'image/png' })
+
+function ticketForm(h: Awaited<ReturnType<typeof openTickets>>, nth = 0): FormData {
+  const post = h.inits.filter((s) => s.method === 'POST' && s.path === '/api/projects/PRJ-1/tickets')
+  const body = post[nth]?.init.body
+  expect(body).toBeInstanceOf(FormData)
+  return body as FormData
+}
+
+test('a chosen document rides the create as a multipart ticket and files', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'With a file' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'With a file')
+  await user.type(screen.getByLabelText('Description (markdown)'), 'see the log')
+  await user.upload(screen.getByLabelText('Attach files'), png('trace.png', 9))
+
+  const chip = await screen.findByRole('list', { name: 'Attached files' })
+  expect(within(chip).getByText('trace.png')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+  const form = ticketForm(h)
+  expect(JSON.parse(form.get('ticket') as string)).toMatchObject({
+    title: 'With a file',
+    body: 'see the log',
+  })
+  const parts = form.getAll('files')
+  expect(parts).toHaveLength(1)
+  expect(parts[0]).toBeInstanceOf(File)
+  expect((parts[0] as File).name).toBe('trace.png')
+})
+
+// A screenshot from the clipboard has no name, so the draft mints one; the
+// chip shows it and the daemon stores it.
+test('a pasted screenshot is named, and a pasted document is left to the browser', async () => {
+  const user = userEvent.setup()
+  await openTickets(PLAN)
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  const box = screen.getByLabelText('Description (markdown)')
+  await user.click(box)
+
+  await user.paste({ getData: () => '', files: [png('', 3)], items: [], types: ['Files'] } as never)
+  const chip = await screen.findByRole('list', { name: 'Attached files' })
+  expect(within(chip).getByText('pasted-1.png')).toBeInTheDocument()
+
+  // Text is not a file: the paste is not prevented, so the textarea keeps it.
+  await user.paste({ getData: () => 'plain words', files: [], items: [], types: ['text/plain'] } as never)
+  expect(box).toHaveValue('plain words')
+  expect(within(screen.getByRole('list', { name: 'Attached files' })).queryByText('plain words')).toBeNull()
+})
+
+test('a file can be removed before sending, and cancelling sends nothing', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN)
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'Dropped')
+  await user.upload(screen.getByLabelText('Attach files'), png('keep.png'))
+  await user.upload(screen.getByLabelText('Attach files'), png('drop.png'))
+  await screen.findByText('keep.png')
+
+  await user.click(screen.getByRole('button', { name: 'Remove drop.png' }))
+  expect(screen.queryByText('drop.png')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(h.inits.filter((s) => s.method === 'POST' && s.path.endsWith('/tickets'))).toHaveLength(0)
+})
+
+// The refusal is about the ticket, not about what was typed: the text and the
+// files stay so the second attempt is one click.
+test('a refused create keeps the text and the files for a retry', async () => {
+  const user = userEvent.setup()
+  let created = 0
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () => {
+      created++
+      return created === 1
+        ? new Response('a ticket holds at most 8 files', { status: 400 })
+        : new Response(JSON.stringify(ticket('TCK-5', { title: 'Retry' })), { status: 201 })
+    },
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'Retry')
+  await user.type(screen.getByLabelText('Description (markdown)'), 'typed once')
+  await user.upload(screen.getByLabelText('Attach files'), png('shot.png'))
+  await screen.findByText('shot.png')
+
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('at most 8 files')
+  expect(screen.getByLabelText('Description (markdown)')).toHaveValue('typed once')
+  expect(screen.getByText('shot.png')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(ticketForm(h, 1).getAll('files')).toHaveLength(1)
+})
+
+test('the file cap is the daemon cap, and the picker refuses past it', async () => {
+  const user = userEvent.setup()
+  await openTickets(PLAN)
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  for (let i = 0; i < MAX_FILES; i++) {
+    await user.upload(screen.getByLabelText('Attach files'), png(`f${i}.txt`, 1))
+  }
+  const chip = screen.getByRole('list', { name: 'Attached files' })
+  expect(within(chip).getAllByRole('button', { name: /^Remove / })).toHaveLength(MAX_FILES)
+
+  await user.upload(screen.getByLabelText('Attach files'), png('one-too-many.txt', 1))
+  expect(await screen.findByRole('alert')).toHaveTextContent(`at most ${MAX_FILES} files`)
+  expect(within(screen.getByRole('list', { name: 'Attached files' })).queryByText('one-too-many.txt')).toBeNull()
 })
 
 async function openTask(
