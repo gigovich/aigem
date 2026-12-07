@@ -1,12 +1,28 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 )
+
+// pngBytes is a real 1x1 PNG, so the sniffed type is image/png and not a
+// claim from a name.
+func pngBytes() []byte {
+	data, err := base64.StdEncoding.DecodeString(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
 
 // ticketsBackend is a fake that records what the handlers passed and answers from a slice.
 type ticketsBackend struct {
@@ -27,6 +43,9 @@ func (b *ticketsBackend) Tickets(_ context.Context, project string) ([]Ticket, e
 }
 
 func (b *ticketsBackend) Ticket(_ context.Context, project, id string) (Ticket, error) {
+	if project != "PRJ-1" {
+		return Ticket{}, ErrNoProject
+	}
 	b.tmu.Lock()
 	defer b.tmu.Unlock()
 	for _, t := range b.tickets {
@@ -38,10 +57,17 @@ func (b *ticketsBackend) Ticket(_ context.Context, project, id string) (Ticket, 
 }
 
 func (b *ticketsBackend) CreateTicket(_ context.Context, project string, req NewTicket) (Ticket, error) {
+	if project != "PRJ-1" {
+		return Ticket{}, ErrNoProject
+	}
 	if req.Parent == "TCK-2" {
 		return Ticket{}, Conflict("TCK-2 is a subticket and cannot have subtickets")
 	}
-	t := Ticket{ID: "TCK-9", Title: req.Title, Status: "open", By: "you", DependsOn: req.DependsOn}
+	t := Ticket{ID: "TCK-9", Title: req.Title, Status: "open", By: "you", DependsOn: req.DependsOn,
+		Attachments: []TicketAttachment{}}
+	b.tmu.Lock()
+	b.tickets = append(b.tickets, t)
+	b.tmu.Unlock()
 	return t, nil
 }
 
@@ -67,9 +93,14 @@ func newTicketsServer(t *testing.T) (*Server, *ticketsBackend) {
 	t.Helper()
 	_, pb := newProjectsServer(t)
 	b := &ticketsBackend{projectsBackend: pb, tickets: []Ticket{
-		{ID: "TCK-1", Title: "goal", Status: "ready", Progress: &TicketProgress{Done: 0, Total: 1}},
-		{ID: "TCK-2", Title: "kid", Status: "ready", Parent: "TCK-1", Runnable: true},
-		{ID: "TCK-3", Title: "done", Status: "done"},
+		{ID: "TCK-1", Title: "goal", Status: "ready", Progress: &TicketProgress{Done: 0, Total: 1},
+			Attachments: []TicketAttachment{
+				{ID: "att-1", Name: "f.txt", Size: 4, MediaType: "text/plain"},
+				{ID: "att-png", Name: "pic.png", Size: 8, MediaType: "image/png"},
+			}},
+		{ID: "TCK-2", Title: "kid", Status: "ready", Parent: "TCK-1", Runnable: true,
+			Attachments: []TicketAttachment{}},
+		{ID: "TCK-3", Title: "done", Status: "done", Attachments: []TicketAttachment{}},
 	}}
 	return newTestServer(t, Config{Backend: b}), b
 }
@@ -288,12 +319,47 @@ func (b *ticketsBackend) ReadAttachment(_ context.Context, project, id, aid stri
 	if project != "PRJ-1" {
 		return Attachment{}, ErrNoProject
 	}
+	b.tmu.Lock()
+	defer b.tmu.Unlock()
 	for _, t := range b.tickets {
-		if t.ID == id && aid == "att-1" {
-			return Attachment{ID: aid, Name: "f.txt", Size: 4, MIME: "text/plain", Data: []byte("data")}, nil
+		if t.ID != id {
+			continue
+		}
+		for _, a := range t.Attachments {
+			if a.ID != aid {
+				continue
+			}
+			switch a.ID {
+			case "att-1":
+				return Attachment{ID: aid, Name: a.Name, Size: a.Size, MIME: a.MediaType, Data: []byte("data")}, nil
+			case "att-png":
+				return Attachment{ID: aid, Name: a.Name, Size: a.Size, MIME: a.MediaType, Data: pngBytes()}, nil
+			}
 		}
 	}
 	return Attachment{}, ErrNoAttachment
+}
+
+func (b *ticketsBackend) AddAttachment(_ context.Context, project, id string, files []NewAttachment) ([]TicketAttachment, error) {
+	if project != "PRJ-1" {
+		return nil, ErrNoProject
+	}
+	b.tmu.Lock()
+	defer b.tmu.Unlock()
+	for i := range b.tickets {
+		if b.tickets[i].ID != id {
+			continue
+		}
+		for _, f := range files {
+			b.tickets[i].Attachments = append(b.tickets[i].Attachments, TicketAttachment{
+				ID:   fmt.Sprintf("att-%d", len(b.tickets[i].Attachments)+1),
+				Name: f.Name, Size: int64(len(f.Data)),
+				MediaType: http.DetectContentType(f.Data),
+			})
+		}
+		return b.tickets[i].Attachments, nil
+	}
+	return nil, ErrNoTicket
 }
 
 func (b *ticketsBackend) lastDecided() string {
@@ -346,5 +412,202 @@ func TestThePlanRoutesAnswerAndRefuse(t *testing.T) {
 		if res := api(t, srv, http.MethodGet, base+"TCK-1/"+p, ""); res.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s = %d, want 405", p, res.StatusCode)
 		}
+	}
+}
+
+// multipartCreate builds a multipart/form-data body: one "ticket" JSON field
+// plus repeated "files" parts.
+func multipartCreate(t *testing.T, ticket string, files map[string]string) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("ticket", ticket); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		fw, err := mw.CreateFormFile("files", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &body, mw.FormDataContentType()
+}
+
+func postMultipart(t *testing.T, srv *Server, path string, body *bytes.Buffer, contentType string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, srv.Base()+strings.TrimPrefix(path, "/"), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+srv.Token())
+	req.Header.Set("Content-Type", contentType)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	return res
+}
+
+func TestCreateTicketMultipartStoresFiles(t *testing.T) {
+	srv, _ := newTicketsServer(t)
+	body, ct := multipartCreate(t, `{"title":"with files"}`, map[string]string{
+		"pic.png":  string(pngBytes()),
+		"note.txt": "hello",
+	})
+	res := postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("multipart create = %d %s, want 201", res.StatusCode, readBody(t, res))
+	}
+	got := decode[Ticket](t, res)
+	if got.ID != "TCK-9" || len(got.Attachments) != 2 {
+		t.Fatalf("created = %+v, want TCK-9 with two attachments", got)
+	}
+	var png, txt TicketAttachment
+	for _, a := range got.Attachments {
+		if a.Name == "pic.png" {
+			png = a
+		}
+		if a.Name == "note.txt" {
+			txt = a
+		}
+	}
+	if png.MediaType != "image/png" || png.ID == "" || png.Size != int64(len(pngBytes())) {
+		t.Errorf("png attachment = %+v", png)
+	}
+	if txt.MediaType != "text/plain; charset=utf-8" || txt.Size != 5 {
+		t.Errorf("txt attachment = %+v", txt)
+	}
+}
+
+func TestCreateTicketMultipartRefuses(t *testing.T) {
+	srv, _ := newTicketsServer(t)
+	// A missing ticket field.
+	var body *bytes.Buffer
+	var ct string
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	fw, _ := mw.CreateFormFile("files", "a.txt")
+	_, _ = fw.Write([]byte("x"))
+	_ = mw.Close()
+	ct = mw.FormDataContentType()
+	body = &bodyBuf
+	res := postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("no ticket field = %d, want 400", res.StatusCode)
+	}
+	// A ticket field over 64 KiB.
+	body, ct = multipartCreate(t, `{"title":"`+strings.Repeat("a", 70<<10)+`"}`, nil)
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("a 70 KiB ticket field = %d, want 400", res.StatusCode)
+	}
+	// An unknown field in the ticket JSON is refused, as on the JSON route.
+	body, ct = multipartCreate(t, `{"title":"x","nope":1}`, nil)
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("an unknown ticket field = %d, want 400", res.StatusCode)
+	}
+	// An empty title is refused before anything is stored.
+	body, ct = multipartCreate(t, `{"title":"  "}`, map[string]string{"a.txt": "x"})
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("an empty title = %d, want 400", res.StatusCode)
+	}
+	// A refused rule still comes back as the rule's sentence.
+	body, ct = multipartCreate(t, `{"title":"x","parent":"TCK-2"}`, map[string]string{"a.txt": "x"})
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusConflict || !strings.Contains(readBody(t, res), "cannot have subtickets") {
+		t.Errorf("a refused rule = %d, want 409 with the sentence", res.StatusCode)
+	}
+	// An unknown project is a 404.
+	body, ct = multipartCreate(t, `{"title":"x"}`, map[string]string{"a.txt": "x"})
+	res = postMultipart(t, srv, "/api/projects/PRJ-9/tickets", body, ct)
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown project = %d, want 404", res.StatusCode)
+	}
+	// More files than the cap.
+	files := map[string]string{}
+	for i := 0; i <= maxTicketFiles; i++ {
+		files[fmt.Sprintf("f%d.txt", i)] = "x"
+	}
+	body, ct = multipartCreate(t, `{"title":"x"}`, files)
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("over the file cap = %d, want 400", res.StatusCode)
+	}
+}
+
+func TestTicketAttachmentServesBytesAndRefuses(t *testing.T) {
+	srv, _ := newTicketsServer(t)
+	res := api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets/TCK-1/attachments/att-1", "")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("read = %d, want 200", res.StatusCode)
+	}
+	if got := readBody(t, res); got != "data" {
+		t.Errorf("body = %q, want the stored bytes", got)
+	}
+	if got := res.Header.Get("Content-Disposition"); !strings.Contains(got, "attachment;") ||
+		!strings.Contains(got, `filename="f.txt"`) {
+		t.Errorf("Content-Disposition = %q, want a download with the name", got)
+	}
+	if got := res.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	// A raster image is served inline.
+	res = api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets/TCK-1/attachments/att-png", "")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("png read = %d, want 200", res.StatusCode)
+	}
+	if got := res.Header.Get("Content-Type"); got != "image/png" {
+		t.Errorf("Content-Type = %q, want image/png", got)
+	}
+	if got := res.Header.Get("Content-Disposition"); !strings.Contains(got, "inline;") {
+		t.Errorf("Content-Disposition = %q, want inline", got)
+	}
+	if got := readBody(t, res); got != string(pngBytes()) {
+		t.Error("the png bytes did not come back whole")
+	}
+	// An attachment of another ticket, another project or no ticket at all.
+	for _, path := range []string{
+		"/api/projects/PRJ-1/tickets/TCK-2/attachments/att-1",
+		"/api/projects/PRJ-9/tickets/TCK-1/attachments/att-1",
+		"/api/projects/PRJ-1/tickets/TCK-9/attachments/att-1",
+	} {
+		if res := api(t, srv, http.MethodGet, path, ""); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, res.StatusCode)
+		}
+	}
+	if res := api(t, srv, http.MethodPost, "/api/projects/PRJ-1/tickets/TCK-1/attachments/att-1", ""); res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST attachment = %d, want 405", res.StatusCode)
+	}
+}
+
+func TestTicketJSONCarriesAttachmentMetadata(t *testing.T) {
+	srv, b := newTicketsServer(t)
+	b.tmu.Lock()
+	b.tickets[0].Attachments = []TicketAttachment{{ID: "att-1", Name: "f.txt", Size: 4, MediaType: "text/plain"}}
+	b.tmu.Unlock()
+	got := decode[Ticket](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets/TCK-1", ""))
+	if len(got.Attachments) != 1 || got.Attachments[0].ID != "att-1" || got.Attachments[0].MediaType != "text/plain" {
+		t.Errorf("ticket attachments = %+v", got.Attachments)
+	}
+	// A ticket without files still answers with an array, never null.
+	plain := decode[Ticket](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets/TCK-3", ""))
+	if plain.Attachments == nil {
+		t.Error("attachments = null, want []")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readBody(t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets/TCK-3", ""))), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["attachments"]; !ok {
+		t.Error("the ticket JSON has no attachments field")
 	}
 }

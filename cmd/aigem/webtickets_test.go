@@ -286,3 +286,55 @@ func TestWebRunsInAProjectGetItsTicketTools(t *testing.T) {
 		t.Fatalf("tools = %v, request = %+v", names, req)
 	}
 }
+
+func TestAttachmentsRoundTripThroughTheAdapter(t *testing.T) {
+	b, project, _ := ticketsBackend(t)
+	ctx := context.Background()
+	tk, err := b.CreateTicket(ctx, project, web.NewTicket{Title: "with files"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.Attachments == nil {
+		t.Error("a fresh ticket has null attachments, want []")
+	}
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 32))
+	atts, err := b.AddAttachment(ctx, project, tk.ID, []web.NewAttachment{
+		{Name: "pic.png", Data: png},
+		{Name: "note.txt", Data: []byte("hello")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(atts) != 2 || atts[0].Name != "pic.png" || atts[0].Size != int64(len(png)) ||
+		atts[0].MediaType != "image/png" || atts[1].MediaType != "text/plain; charset=utf-8" {
+		t.Fatalf("attachments = %+v", atts)
+	}
+	// The ticket view carries the metadata, and the bytes read back whole.
+	got, err := b.Ticket(ctx, project, tk.ID)
+	if err != nil || len(got.Attachments) != 2 {
+		t.Fatalf("ticket = %+v, %v", got, err)
+	}
+	a, err := b.ReadAttachment(ctx, project, tk.ID, atts[0].ID)
+	if err != nil || string(a.Data) != string(png) || a.Name != "pic.png" {
+		t.Fatalf("read = %+v, %v", a, err)
+	}
+	// An unknown project, ticket or attachment is refused, not leaked.
+	if _, err := b.AddAttachment(ctx, "PRJ-99", tk.ID, []web.NewAttachment{{Name: "x", Data: []byte("x")}}); !errors.Is(err, web.ErrNoProject) {
+		t.Errorf("unknown project = %v, want web.ErrNoProject", err)
+	}
+	if _, err := b.AddAttachment(ctx, project, "TCK-9", []web.NewAttachment{{Name: "x", Data: []byte("x")}}); !errors.Is(err, web.ErrNoTicket) {
+		t.Errorf("unknown ticket = %v, want web.ErrNoTicket", err)
+	}
+	if _, err := b.ReadAttachment(ctx, project, tk.ID, "att-9"); !errors.Is(err, web.ErrNoAttachment) {
+		t.Errorf("unknown attachment = %v, want web.ErrNoAttachment", err)
+	}
+	// An empty file name is refused and leaves the ticket untouched.
+	before, _ := b.Ticket(ctx, project, tk.ID)
+	if _, err := b.AddAttachment(ctx, project, tk.ID, []web.NewAttachment{{Name: "  ", Data: []byte("x")}}); err == nil {
+		t.Error("an empty name was accepted, want a refusal")
+	}
+	after, _ := b.Ticket(ctx, project, tk.ID)
+	if len(after.Attachments) != len(before.Attachments) {
+		t.Error("a refused add changed the ticket's attachments")
+	}
+}

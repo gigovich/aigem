@@ -94,6 +94,28 @@ func (b *webBackend) ReadAttachment(_ context.Context, project, id, aid string) 
 	return web.Attachment{ID: a.ID, Name: a.Name, Size: a.Size, MIME: a.MIME, Data: data}, nil
 }
 
+// AddAttachment stores files on a ticket the project already holds and
+// returns their metadata. The bytes land in the project's state, never in the
+// repository, and a refusal leaves no ticket and no files behind.
+func (b *webBackend) AddAttachment(_ context.Context, project, id string, files []web.NewAttachment) ([]web.TicketAttachment, error) {
+	if err := b.ticketProject(project); err != nil {
+		return nil, err
+	}
+	in := make([]runner.NewAttachment, 0, len(files))
+	for _, f := range files {
+		in = append(in, runner.NewAttachment{Name: f.Name, Data: f.Data})
+	}
+	meta, err := b.tickets.AddAttachment(project, id, in)
+	if err != nil {
+		return nil, webTicketError(err)
+	}
+	out := make([]web.TicketAttachment, 0, len(meta))
+	for _, a := range meta {
+		out = append(out, web.TicketAttachment{ID: a.ID, Name: a.Name, Size: a.Size, MediaType: a.MIME})
+	}
+	return out, nil
+}
+
 // ticketProject answers for a project the registry no longer lists, before the tickets
 // registry would happily open a file for it.
 func (b *webBackend) ticketProject(project string) error {
@@ -133,6 +155,12 @@ func webTicket(v runner.TicketView) web.Ticket {
 	}
 	for _, c := range v.Comments {
 		t.Comments = append(t.Comments, web.TicketComment{At: c.At, By: c.By, Text: c.Text})
+	}
+	t.Attachments = []web.TicketAttachment{}
+	for _, a := range v.Attachments {
+		t.Attachments = append(t.Attachments, web.TicketAttachment{
+			ID: a.ID, Name: a.Name, Size: a.Size, MediaType: a.MIME,
+		})
 	}
 	if v.Progress != nil {
 		t.Progress = &web.TicketProgress{Done: v.Progress.Done, Total: v.Progress.Total}

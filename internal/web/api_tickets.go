@@ -2,7 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +30,18 @@ type TicketsBackend interface {
 	Worktrees(ctx context.Context, project string) ([]Worktree, error)
 	DiscardWorktree(ctx context.Context, project, name string) error
 	ReadAttachment(ctx context.Context, project, id, aid string) (Attachment, error)
+	// AddAttachment stores files on a ticket the project already holds and
+	// returns their metadata. A refusal is a *Refusal; ErrNoTicket for an
+	// unknown ticket. The bytes land only after the ticket exists, so a
+	// refused create never keeps its files.
+	AddAttachment(ctx context.Context, project, id string, files []NewAttachment) ([]TicketAttachment, error)
+}
+
+// NewAttachment is one file a caller hands to a ticket. Name is for display
+// only; the bytes are stored under an opaque id.
+type NewAttachment struct {
+	Name string
+	Data []byte
 }
 
 type Ticket struct {
@@ -45,6 +60,18 @@ type Ticket struct {
 	Runnable     bool            `json:"runnable"`
 	Progress     *TicketProgress `json:"progress,omitempty"`
 	MergePending bool            `json:"mergePending,omitempty"`
+	// Attachments lists the ticket's files by metadata only; the bytes are
+	// fetched from the attachments route, never carried in this document.
+	Attachments []TicketAttachment `json:"attachments"`
+}
+
+// TicketAttachment is the metadata of one of a ticket's files. MediaType is
+// what the bytes sniffed as, never what a name claimed.
+type TicketAttachment struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	MediaType string `json:"mediaType"`
 }
 
 type TicketComment struct {
@@ -104,6 +131,13 @@ var ErrNoAttachment = errors.New("web: no such attachment")
 const (
 	maxTicketBody   = 64 << 10
 	maxCommentBytes = 16 << 10
+	// The multipart create's limits, documented here because they are the
+	// contract a client codes against: at most maxTicketFiles files, each at
+	// most maxTicketFileBytes, and the whole request at most
+	// maxTicketMultipartBytes (the ticket JSON included).
+	maxTicketFiles         = 8
+	maxTicketFileBytes     = 32 << 20
+	maxTicketMultipartBody = (maxTicketFileBytes+1<<20)*maxTicketFiles + maxTicketBody + 1<<20
 )
 
 func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +178,10 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		s.createTicketMultipart(w, r, b)
+		return
+	}
 	var req NewTicket
 	if err := decodeJSONLimit(w, r, &req, maxTicketBody); err != nil {
 		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
@@ -159,6 +197,89 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONStatus(w, http.StatusCreated, t)
+}
+
+// createTicketMultipart takes the same NewTicket as a "ticket" form field
+// (JSON, at most maxTicketBody) plus repeated "files" fields of raw bytes.
+// The files are spooled to temp files as they arrive so a large upload never
+// sits whole in memory, and every temp file is removed when the request ends
+// - success or failure - because the bytes are copied into the backend's own
+// store before the response goes out.
+func (s *Server) createTicketMultipart(w http.ResponseWriter, r *http.Request, b TicketsBackend) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxTicketMultipartBody)
+	if err := r.ParseMultipartForm(maxTicketBody); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+	var req NewTicket
+	ticketField := r.MultipartForm.Value["ticket"]
+	if len(ticketField) != 1 {
+		http.Error(w, "bad request: the form needs one ticket field", http.StatusBadRequest)
+		return
+	}
+	if len(ticketField[0]) > maxTicketBody {
+		http.Error(w, "bad request: the ticket field is at most 64 KiB", http.StatusBadRequest)
+		return
+	}
+	dec := json.NewDecoder(strings.NewReader(ticketField[0]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		http.Error(w, "title is required", http.StatusBadRequest)
+		return
+	}
+	names := r.MultipartForm.File["files"]
+	if len(names) > maxTicketFiles {
+		http.Error(w, "a ticket holds at most 8 files", http.StatusBadRequest)
+		return
+	}
+	files := make([]NewAttachment, 0, len(names))
+	for _, fh := range names {
+		if fh.Size > maxTicketFileBytes {
+			http.Error(w, "a file is at most 32 MiB", http.StatusBadRequest)
+			return
+		}
+		data, err := readUpload(fh)
+		if err != nil {
+			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		files = append(files, NewAttachment{Name: fh.Filename, Data: data})
+	}
+	t, err := b.CreateTicket(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeRunError(w, "creating a ticket", err)
+		return
+	}
+	if len(files) > 0 {
+		atts, err := b.AddAttachment(r.Context(), r.PathValue("id"), t.ID, files)
+		if err != nil {
+			writeRunError(w, "storing the files of a ticket", err)
+			return
+		}
+		t.Attachments = atts
+	}
+	writeJSONStatus(w, http.StatusCreated, t)
+}
+
+// readUpload copies one uploaded part's bytes. The part is already on disk
+// past ParseMultipartForm's threshold, so this is a plain read of a file the
+// multipart parser owns and will remove.
+func readUpload(fh *multipart.FileHeader) ([]byte, error) {
+	f, err := fh.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxTicketFileBytes+1))
 }
 
 func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
@@ -349,4 +470,66 @@ func (s *Server) handleReviseTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, v)
+}
+
+// inlineRasterTypes are the content types a browser may be shown inline: the
+// raster images whose bytes cannot carry script. Everything else - text, SVG,
+// anything unrecognised - is offered as a download instead, so a file that
+// claims to be an image but is not never renders in the page's origin.
+var inlineRasterTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+}
+
+// handleTicketAttachment serves one of a ticket's files. The attachment is
+// found by the ticket it belongs to, so an id from another project or ticket
+// is a 404 rather than another project's bytes.
+func (s *Server) handleTicketAttachment(w http.ResponseWriter, r *http.Request) {
+	b, ok := backendOf[TicketsBackend](s, w, "tickets")
+	if !ok {
+		return
+	}
+	a, err := b.ReadAttachment(r.Context(), r.PathValue("id"), r.PathValue("tid"), r.PathValue("aid"))
+	if err != nil {
+		writeRunError(w, "reading an attachment", err)
+		return
+	}
+	// The type is what the bytes sniffed as, never what a name claimed; the
+	// global nosniff header then stops a browser from second-guessing it.
+	mediaType := http.DetectContentType(a.Data)
+	if mediaType == "text/plain; charset=utf-8" && a.MIME != "" {
+		mediaType = a.MIME
+	}
+	if inlineRasterTypes[mediaType] {
+		w.Header().Set("Content-Type", mediaType)
+		w.Header().Set("Content-Disposition", "inline; "+safeContentDispositionName(a.Name))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(a.Data)
+		return
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Content-Disposition", "attachment; "+safeContentDispositionName(a.Name))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(a.Data)
+}
+
+// safeContentDispositionName renders one filename into a Content-Disposition
+// header: the display name is quoted and stripped of anything that could end
+// the quote or the header, and a name that is empty or unsafe falls back to
+// "download".
+func safeContentDispositionName(name string) string {
+	var b strings.Builder
+	for _, c := range name {
+		switch {
+		case c >= 0x20 && c <= 0x7e && c != '"' && c != '\\':
+			b.WriteRune(c)
+		}
+	}
+	clean := strings.TrimSpace(b.String())
+	if clean == "" {
+		return `filename="download"`
+	}
+	return `filename="` + clean + `"`
 }

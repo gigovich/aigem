@@ -307,6 +307,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/projects/{id}/tickets/{tid}/reject", methodNotAllowed("POST"))
 	s.api("POST /api/projects/{id}/tickets/{tid}/revise", s.handleReviseTicket)
 	s.mux.HandleFunc("/api/projects/{id}/tickets/{tid}/revise", methodNotAllowed("POST"))
+	s.api("GET /api/projects/{id}/tickets/{tid}/attachments/{aid}", s.handleTicketAttachment)
+	s.mux.HandleFunc("/api/projects/{id}/tickets/{tid}/attachments/{aid}", methodNotAllowed("GET, HEAD"))
 	s.api("GET /api/projects/{id}/worktrees", s.handleWorktrees)
 	s.mux.HandleFunc("/api/projects/{id}/worktrees", methodNotAllowed("GET, HEAD"))
 	s.api("DELETE /api/projects/{id}/worktrees/{name}", s.handleDiscardWorktree)
