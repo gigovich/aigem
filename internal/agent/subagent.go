@@ -323,6 +323,7 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 		prompt += "\n\n" + t.project
 	}
 	sub := New(t.client, subReg, t.temp, t.attributedConfirm(def.Name), prompt)
+	inheritContextLimit(ctx, sub)
 	if r := HooksFrom(ctx); r != nil {
 		sub.SetHooks(r)
 		sub.subagentType = def.Name
@@ -353,6 +354,20 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 		answer = "(the sub-agent returned no text)"
 	}
 	return answer, nil
+}
+
+// inheritContextLimit gives a subagent its parent's context window, so the eviction of old tool
+// output and the hard trim before every model call protect it too, with summarization off.
+func inheritContextLimit(ctx context.Context, sub *Agent) {
+	p, ok := ActivationFrom(ctx).(agentActivation)
+	if !ok {
+		return
+	}
+	p.a.mu.Lock()
+	cfg := p.a.compact
+	p.a.mu.Unlock()
+	cfg.CompactAtPct = 0
+	sub.SetCompaction(cfg)
 }
 
 // attributedConfirm labels a subagent's confirmation requests with the agent

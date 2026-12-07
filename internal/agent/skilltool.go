@@ -129,6 +129,7 @@ func (t *skillTool) runFork(ctx context.Context, s *skill.Skill, body string,
 	const forkSystem = "You are a focused sub-agent. Carry out the following skill instructions " +
 		"to completion using your tools, then report concrete results. Do not ask questions."
 	sub := New(t.client, subReg, t.temp, t.confirm, forkSystem)
+	inheritContextLimit(ctx, sub)
 	if r := HooksFrom(ctx); r != nil {
 		sub.SetHooks(r)
 		sub.subagentType = s.Name

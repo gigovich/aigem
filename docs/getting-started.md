@@ -141,8 +141,12 @@ The `--compact-at-pct` default, and the value every `aigem web` run uses (chats,
 plan runs), comes from `compactAtPct` in `~/.config/aigem/settings.json`, for example
 `{"compactAtPct": 60}`. It must be 50-80, otherwise 70 is used: below 50 summaries would replace
 the cheaper eviction, above 80 the hard trim at 85% acts first. `aigem web` reads it when a run
-starts, so no restart is needed; an open chat keeps the value it started with. Subagents are not
-compacted.
+starts, so no restart is needed; an open chat keeps the value it started with.
+
+Subagents and forked skills are never summarized, but they use their parent's context window for
+the hard trim at 85%, and for the eviction of old tool output when auto-compaction is on. A
+subagent that still overflows fails, and its parent's `task` call gets the error with the server's
+reason.
 
 ### Unattended turn budgets
 

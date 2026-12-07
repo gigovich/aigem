@@ -439,14 +439,27 @@ func TestFitContextNoopWithoutCtxSize(t *testing.T) {
 	}
 }
 
-func TestMaybeCompactSkipsSubagents(t *testing.T) {
-	ag := newCompactAgent(t, &fakeClient{final: validSummary("x")})
-	ag.subagentType = "scout"
-	ag.SetMessages(sample()[1:])
-	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 10, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4})
-	before := len(ag.Messages())
-	ag.maybeCompact(context.Background(), Events{})
-	if got := len(ag.Messages()); got != before {
-		t.Fatalf("subagent should not auto-compact: %d -> %d", before, got)
+func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
+	parent := newCompactAgent(t, &fakeClient{})
+	parent.SetCompaction(CompactConfig{
+		Auto: true, CtxSize: 10, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4,
+	})
+	ctx := WithActivation(context.Background(), agentActivation{parent})
+
+	sub := newCompactAgent(t, &fakeClient{final: validSummary("x")})
+	inheritContextLimit(ctx, sub)
+	sub.SetMessages(sample()[1:])
+	before := sub.Messages()
+	sub.maybeCompact(ctx, Events{})
+	after := sub.Messages()
+	if len(after) != len(before) {
+		t.Fatalf("a subagent must not summarize: %d -> %d messages", len(before), len(after))
+	}
+	evicted := false
+	for _, m := range after {
+		evicted = evicted || m.ToolCallID == "r1" && strings.HasPrefix(m.Content, "[output elided")
+	}
+	if !evicted {
+		t.Fatal("a subagent over the limit should evict its old tool output")
 	}
 }

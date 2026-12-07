@@ -407,14 +407,14 @@ func messageText(m llm.Message) string {
 }
 
 // maybeCompact runs the auto-compaction cascade at a clean turn boundary. It is
-// a no-op when auto-compaction is off, on a subagent, or below the eviction
-// threshold. Eviction (stage 1+2) runs at EvictAtPct; summarization (stage 3)
-// runs at CompactAtPct.
+// a no-op when auto-compaction is off, without a context size, or below the
+// eviction threshold. Eviction (stage 1+2) runs at EvictAtPct; summarization
+// (stage 3) runs at CompactAtPct, which is 0 for a subagent, so it only evicts.
 func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	a.mu.Lock()
 	cfg := a.compact
 	a.mu.Unlock()
-	if !cfg.Auto || a.subagentType != "" || cfg.CtxSize <= 0 {
+	if !cfg.Auto || cfg.CtxSize <= 0 {
 		return
 	}
 	pct := a.accurateTokens(ctx) * 100 / cfg.CtxSize
@@ -444,8 +444,8 @@ const fitContextPct = 85 // config.MaxCompactAtPct stays below it
 // verbatim tail, so a single oversized tool result landing in that tail can
 // still push the request past the window. This runs immediately before every
 // model call and will evict, then as a last resort truncate, until the
-// conversation fits. It is a no-op when no context size is configured (e.g. a
-// subagent), matching maybeCompact.
+// conversation fits. It is a no-op when no context size is configured, matching
+// maybeCompact; a subagent inherits its parent's.
 func (a *Agent) fitContext(ctx context.Context, ev Events) {
 	a.mu.Lock()
 	ctxSize := a.compact.CtxSize

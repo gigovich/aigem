@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,5 +362,31 @@ func TestLoadSubagentsMissingDirOK(t *testing.T) {
 	r := DefaultSubagents()
 	if err := LoadSubagentsInto(r, filepath.Join(t.TempDir(), "nope")); err != nil {
 		t.Fatalf("missing dir should be fine, got %v", err)
+	}
+}
+
+type overflowClient struct{ calls int }
+
+func (c *overflowClient) Stream(_ context.Context, _ []llm.Message, _ []llm.Tool, _ float64,
+	_ func(llm.StreamEvent)) (llm.Message, error) {
+	c.calls++
+	return llm.Message{}, errors.New(
+		"llm: status 400: request (99000 tokens) exceeds the available context size (98304 tokens)")
+}
+
+func TestASubagentThatOverflowsFailsToItsParentAtOnce(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc := &overflowClient{}
+	tt := NewTaskTool(llm.NewRetrying(oc, 3), reg, 0.3, nil, DefaultSubagents(), "")
+	_, err = tt.Run(context.Background(), json.RawMessage(`{"agent_type":"scout","prompt":"find X"}`))
+	if err == nil || !strings.Contains(err.Error(), "scout agent failed") ||
+		!strings.Contains(err.Error(), "exceeds the available context size") {
+		t.Fatalf("the parent should learn why the subagent failed, got %v", err)
+	}
+	if oc.calls != 1 {
+		t.Fatalf("a context overflow must not be retried, got %d calls", oc.calls)
 	}
 }
