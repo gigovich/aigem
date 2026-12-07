@@ -495,6 +495,7 @@ func (t *Tickets) Delete(project, id string) error { return t.remove(project, id
 
 // remove deletes a ticket for a person (run "") or a draft for the planner run that plans it.
 func (t *Tickets) remove(project, id, run string) error {
+	var dropped []string
 	_, err := t.change(project, func(tab *TicketTable) ([]string, error) {
 		i := findTicket(tab.Tickets, id)
 		if i < 0 {
@@ -515,12 +516,18 @@ func (t *Tickets) remove(project, id, run string) error {
 			}
 		}
 		parent := tab.Tickets[i].Parent
+		// The bytes go with the ticket: remember them so they are removed once the
+		// table without the ticket is on disk.
+		dropped = dropAttachments(tab.Tickets[i])
 		tab.Tickets = slices.Delete(tab.Tickets, i, i+1)
 		if parent != "" {
 			return []string{id, parent}, nil
 		}
 		return []string{id}, nil
 	})
+	if err == nil && len(dropped) > 0 {
+		t.removeFiles(t.projectDir(project), dropped)
+	}
 	return err
 }
 
@@ -599,6 +606,7 @@ func cloneTable(tab TicketTable) TicketTable {
 		tk.DependsOn = slices.Clone(tk.DependsOn)
 		tk.Comments = slices.Clone(tk.Comments)
 		tk.Runs = slices.Clone(tk.Runs)
+		tk.Attachments = slices.Clone(tk.Attachments)
 		out.Tickets[i] = tk
 	}
 	return out

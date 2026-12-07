@@ -284,6 +284,18 @@ func (b *ticketsBackend) ReviseTicket(_ context.Context, project, id, text strin
 	return Ticket{ID: id, Status: "planning"}, nil
 }
 
+func (b *ticketsBackend) ReadAttachment(_ context.Context, project, id, aid string) (Attachment, error) {
+	if project != "PRJ-1" {
+		return Attachment{}, ErrNoProject
+	}
+	for _, t := range b.tickets {
+		if t.ID == id && aid == "att-1" {
+			return Attachment{ID: aid, Name: "f.txt", Size: 4, MIME: "text/plain", Data: []byte("data")}, nil
+		}
+	}
+	return Attachment{}, ErrNoAttachment
+}
+
 func (b *ticketsBackend) lastDecided() string {
 	b.tmu.Lock()
 	defer b.tmu.Unlock()
