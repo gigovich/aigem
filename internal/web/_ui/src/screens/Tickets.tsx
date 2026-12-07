@@ -411,7 +411,7 @@ export function NewTicketDialog({
             onChange={(e) => setDeps(Array.from(e.target.selectedOptions, (o) => o.value))}
             className={`${INPUT} h-24`}
           >
-            {tickets.filter((t) => t.id !== parent).map((t) => (
+            {tickets.filter((t) => t.id !== parent && t.status !== 'done').map((t) => (
               <option key={t.id} value={t.id}>
                 {t.id} {t.title}
               </option>

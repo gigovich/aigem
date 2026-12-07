@@ -407,6 +407,15 @@ test("a parent's dependencies show on its page and hold its subtickets back", as
   expect(await screen.findByText('⧗ waits for TCK-4, TCK-6')).toBeInTheDocument()
 })
 
+test('the new ticket dialog does not offer done tickets to wait for', async () => {
+  await openTickets(PLAN)
+  await userEvent.click(screen.getByRole('button', { name: 'New ticket' }))
+  const waits = screen.getByLabelText('Waits for')
+  const values = Array.from(waits.querySelectorAll('option'), (o) => o.value)
+  expect(values).not.toContain('TCK-2')
+  expect(values).toContain('TCK-4')
+})
+
 test('a new subticket cannot wait for its own parent', async () => {
   await openTask('TCK-4', PLAN)
   await userEvent.click(screen.getByRole('button', { name: 'Add subticket' }))
@@ -424,12 +433,13 @@ test('the palette opens a ticket found by its title', async () => {
   await waitFor(() => expect(window.location.pathname).toBe('/task/TCK-4'))
 })
 
-test('the dependency picker leaves out own subtickets and own parent', async () => {
+test('the dependency picker leaves out own subtickets, own parent and done tickets', async () => {
   const options = () => Array.from(screen.getByLabelText('Add dependency').querySelectorAll('option')).map((o) => o.value)
   await openTask('TCK-1', PLAN)
   expect(options()).toEqual(['', 'TCK-4'])
   act(() => navigate({ screen: 'task', id: 'TCK-3' }))
-  await waitFor(() => expect(options()).toEqual(['', 'TCK-2']))
+  // TCK-2 is done, so it is not offered as a dependency.
+  await waitFor(() => expect(options()).toEqual(['']))
 })
 
 const RUN5: Run = {
