@@ -11,6 +11,7 @@ import (
 
 	"github.com/gigovich/aigem/internal/agent"
 	"github.com/gigovich/aigem/internal/auth"
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/runner"
 	"github.com/gigovich/aigem/internal/store"
@@ -31,7 +32,6 @@ import (
 // than the terminal would be a difference nobody could see.
 const (
 	webTemp         = 0.3
-	webCompactAt    = 70
 	webEvictAt      = 50
 	webKeepTurns    = 10
 	webKeepTools    = 4
@@ -146,7 +146,7 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 		Compact: agent.CompactConfig{
 			Auto:         webCompactAuto,
 			CtxSize:      ctxSize,
-			CompactAtPct: webCompactAt,
+			CompactAtPct: config.CompactAtPct(),
 			EvictAtPct:   webEvictAt,
 			KeepTurns:    webKeepTurns,
 			KeepTools:    webKeepTools,

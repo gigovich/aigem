@@ -132,10 +132,15 @@ and `-v` do the same but only as the first argument.
 | Flag                    | Default | What it does                                       |
 | ----------------------- | ------- | -------------------------------------------------- |
 | `--compact-auto`        | `true`  | enable automatic context compaction                |
-| `--compact-at-pct`      | `70`    | context % at which to summarize older turns        |
+| `--compact-at-pct`      | `70`    | context % at which to summarize (see below)        |
 | `--evict-at-pct`        | `50`    | context % at which to evict old tool output        |
 | `--compact-keep-turns`  | `10`    | recent messages kept verbatim across summarization |
 | `--compact-keep-tools`  | `4`     | recent tool results kept verbatim during eviction  |
+
+The `--compact-at-pct` default, and the value every `aigem web` run uses (chats, ticket and
+plan runs), comes from `compactAtPct` in `~/.config/aigem/settings.json`, for example
+`{"compactAtPct": 60}`. It must be 1-80; otherwise 70 is used. `aigem web` reads it when a
+run starts, so no restart is needed. Subagents are not compacted.
 
 ### Unattended turn budgets
 

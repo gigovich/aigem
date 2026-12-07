@@ -420,6 +420,7 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	pct := a.accurateTokens(ctx) * 100 / cfg.CtxSize
 	switch {
 	case cfg.CompactAtPct > 0 && pct >= cfg.CompactAtPct:
+		notice(ev, fmt.Sprintf("context is %d%% full, auto-compacting at %d%%", pct, cfg.CompactAtPct))
 		if _, err := a.compactNow(ctx, "", "auto", ev); err != nil {
 			notice(ev, "auto-compaction failed: "+err.Error())
 		}

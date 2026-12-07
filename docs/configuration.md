@@ -7,7 +7,7 @@ aigem honors the XDG base directories.
 | Path                                      | Contents                                            |
 | ----------------------------------------- | --------------------------------------------------- |
 | `~/.config/aigem/SYSTEM.md`               | system prompt override                              |
-| `~/.config/aigem/settings.json`           | global hooks and MCP servers                        |
+| `~/.config/aigem/settings.json`           | global hooks, MCP servers and `compactAtPct`        |
 | `~/.config/aigem/models.json`             | your own providers and models                       |
 | `~/.config/aigem/agents/*.md`             | custom subagents                                    |
 | `~/.config/aigem/skills/`                 | global skills                                       |
