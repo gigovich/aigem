@@ -76,6 +76,24 @@ func (b *webBackend) DeleteTicket(_ context.Context, project, id string) error {
 	return webTicketError(b.tickets.Delete(project, id))
 }
 
+// ReadAttachment serves one of a ticket's files by project, ticket and the
+// attachment's opaque id. The bytes come from the project's state, never from
+// the repository.
+func (b *webBackend) ReadAttachment(_ context.Context, project, id, aid string) (web.Attachment, error) {
+	if err := b.ticketProject(project); err != nil {
+		return web.Attachment{}, err
+	}
+	data, err := b.tickets.ReadAttachment(project, id, aid)
+	if err != nil {
+		return web.Attachment{}, webTicketError(err)
+	}
+	a, err := b.tickets.Attachment(project, id, aid)
+	if err != nil {
+		return web.Attachment{}, webTicketError(err)
+	}
+	return web.Attachment{ID: a.ID, Name: a.Name, Size: a.Size, MIME: a.MIME, Data: data}, nil
+}
+
 // ticketProject answers for a project the registry no longer lists, before the tickets
 // registry would happily open a file for it.
 func (b *webBackend) ticketProject(project string) error {
@@ -95,6 +113,8 @@ func webTicketError(err error) error {
 		return nil
 	case errors.Is(err, runner.ErrNoTicket):
 		return web.ErrNoTicket
+	case errors.Is(err, runner.ErrNoAttachment):
+		return web.ErrNoAttachment
 	case errors.Is(err, runner.ErrNoProject):
 		return web.ErrNoProject
 	case errors.As(err, &refusal):

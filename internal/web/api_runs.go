@@ -313,6 +313,8 @@ func writeRunError(w http.ResponseWriter, doing string, err error) {
 		http.Error(w, "no such ticket", http.StatusNotFound)
 	case errors.Is(err, ErrNoWorktree):
 		http.Error(w, "no such worktree", http.StatusNotFound)
+	case errors.Is(err, ErrNoAttachment):
+		http.Error(w, "no such attachment", http.StatusNotFound)
 	case errors.Is(err, ErrConflict):
 		http.Error(w, unprefixed(err.Error()), http.StatusConflict)
 	case errors.As(err, &refusal):
