@@ -329,7 +329,7 @@ test('a ticket blocked on a merge offers Retry merge and Stop, and shows why it 
   )
   expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
   const note = screen.getByRole('note', { name: 'Why it is blocked' })
-  expect(note).toHaveTextContent('Once the blocker is resolved, use Retry merge.')
+  expect(note).toHaveTextContent('Use Retry merge.')
   expect(note).not.toHaveTextContent('Mark ready')
   await userEvent.click(screen.getByRole('button', { name: 'Retry merge' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('uncommitted changes')
@@ -506,9 +506,12 @@ test('a blocked ticket says on top what its last run needs, and its parent point
   ]
   await openTask('TCK-2', tickets)
   const note = screen.getByRole('note', { name: 'Why it is blocked' })
-  expect(within(note).getByRole('heading', { name: 'No ticket action until the blocker is resolved' })).toBeInTheDocument()
-  expect(note).toHaveTextContent('Once the blocker is resolved, use Mark ready.')
-  expect(note).toHaveTextContent('Needs an empty folder for the demo.')
+  expect(within(note).getByRole('heading', { name: 'What you need to do' })).toBeInTheDocument()
+  expect(note).toHaveTextContent('Read the blocker details below.')
+  expect(note).toHaveTextContent('then use Mark ready and Run.')
+  const details = within(note).getByText('Blocker details').closest('details')
+  expect(details).not.toHaveAttribute('open')
+  expect(details).toHaveTextContent('Needs an empty folder for the demo.')
   expect(note).not.toHaveTextContent('An older note.')
   act(() => navigate({ screen: 'task', id: 'TCK-1' }))
   const parent = await screen.findByRole('note', { name: 'Why it is blocked' })
@@ -516,6 +519,54 @@ test('a blocked ticket says on top what its last run needs, and its parent point
   expect(parent).not.toHaveTextContent('Mark ready')
   await userEvent.click(within(parent).getByRole('button', { name: /TCK-2/ }))
   await screen.findByRole('heading', { level: 1, name: 'Audit access' })
+})
+
+test('a blocked ticket whose run says how to unblock it shows those steps first', async () => {
+  const text = '**Blocked:** The demo folder is missing.\n\n**To unblock:**\n1. Create an empty demo folder.'
+  await openTask('TCK-2', [
+    ticket('TCK-2', { status: 'blocked', comments: [{ at: '2026-12-07T12:00:00Z', by: 'aigem', text }] }),
+  ])
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(within(note).getByRole('heading', { name: 'What you need to do' })).toBeInTheDocument()
+  expect(within(note).getByRole('listitem')).toHaveTextContent('Create an empty demo folder.')
+  expect(note).toHaveTextContent(
+    'When done: Write your answer in Discussion if it needs one, then use Mark ready and Run.',
+  )
+  expect(within(note).queryByText('Blocker details')).not.toBeInTheDocument()
+})
+
+test('a blocked ticket whose run is still live is answered in that run', async () => {
+  await openTask(
+    'TCK-4',
+    [
+      ticket('TCK-4', {
+        status: 'blocked',
+        runs: ['RUN-5'],
+        comments: [{ at: '2026-12-07T12:00:00Z', by: 'aigem', text: 'Which database should I use?' }],
+      }),
+    ],
+    {},
+    [{ ...RUN5, running: false }],
+  )
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(note).toHaveTextContent('Reply in the run on the Runs tab. It continues where it stopped.')
+  expect(note).not.toHaveTextContent('Mark ready')
+})
+
+test('a blocked draft subticket offers no action and shows its blocker open', async () => {
+  await openTask('TCK-2', [
+    ticket('TCK-1', { status: 'planning' }),
+    ticket('TCK-2', {
+      status: 'blocked',
+      parent: 'TCK-1',
+      comments: [{ at: '2026-12-07T12:00:00Z', by: 'aigem', text: 'the daemon restarted' }],
+    }),
+  ])
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  const heading = within(note).getByRole('heading', { name: 'No ticket action until the blocker is resolved' })
+  expect(heading).toBeInTheDocument()
+  expect(within(note).queryByRole('list')).not.toBeInTheDocument()
+  expect(within(note).getByText('Blocker details').closest('details')).toHaveAttribute('open')
 })
 
 test('a completed prerequisite is not presented as the cause of a blocked ticket', async () => {

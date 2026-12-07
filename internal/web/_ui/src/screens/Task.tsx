@@ -32,21 +32,39 @@ function Blocked({
   ticket,
   kids,
   canRetry,
+  live,
   waits,
 }: {
   ticket: Ticket
   kids: Ticket[]
   canRetry: boolean
+  live: boolean
   waits: string[]
 }) {
   const reason = [...ticket.comments].reverse().find((c) => c.by === 'aigem')
+  const hasSteps = !!reason?.text.includes('**To unblock:**')
   const waitingOnChild = kids.length > 0
-  const retry = ticket.mergePending ? 'Retry merge' : 'Mark ready'
   const heading = waitingOnChild
     ? 'No action on this ticket'
     : waits.length > 0
       ? 'Wait for prerequisites before retrying'
-      : 'No ticket action until the blocker is resolved'
+      : canRetry || hasSteps
+        ? 'What you need to do'
+        : 'No ticket action until the blocker is resolved'
+  const resume = ticket.mergePending ? (
+    <>
+      Use <strong>Retry merge</strong>.
+    </>
+  ) : live ? (
+    <>
+      Reply in the run on the <strong>Runs</strong> tab. It continues where it stopped.
+    </>
+  ) : (
+    <>
+      Write your answer in <strong>Discussion</strong> if it needs one, then use <strong>Mark ready</strong> and{' '}
+      <strong>Run</strong>.
+    </>
+  )
   return (
     <div
       role="note"
@@ -56,34 +74,48 @@ function Blocked({
       <div className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Next step</div>
       <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">{heading}</h2>
       {waitingOnChild ? (
-        <p className="m-0 mt-1 text-fg-muted">Check the blocked subtickets for what needs to happen next.</p>
-      ) : canRetry ? (
-        <p className="m-0 mt-1 text-fg-muted">
-          {reason ? 'Check the blocker details below. ' : ''}
-          Once the blocker is resolved, use <strong>{retry}</strong>.
-        </p>
-      ) : null}
-      <div className="mt-2.5 border-t border-line pt-2 text-[0.75rem] font-medium text-attention">
-        {waitingOnChild ? 'Blocked subtickets' : 'Blocker details'}
-      </div>
-      {waitingOnChild ? (
-        kids.map((k) => (
-          <button
-            key={k.id}
-            type="button"
-            onClick={() => navigate({ screen: 'task', id: k.id })}
-            className="mt-1 flex w-full gap-2.5 text-left hover:underline"
-          >
-            <span className="font-mono text-[0.75rem] text-fg-subtle">{k.id}</span>
-            <span className="truncate">{k.title}</span>
-          </button>
-        ))
-      ) : reason ? (
-        <div className="mt-1.5">
+        <>
+          <p className="m-0 mt-1 text-fg-muted">Check the blocked subtickets for what needs to happen next.</p>
+          <div className="mt-2.5 border-t border-line pt-2">
+            <div className="text-[0.75rem] font-medium text-attention">Blocked subtickets</div>
+            {kids.map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => navigate({ screen: 'task', id: k.id })}
+                className="mt-1 flex w-full gap-2.5 text-left hover:underline"
+              >
+                <span className="font-mono text-[0.75rem] text-fg-subtle">{k.id}</span>
+                <span className="truncate">{k.title}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : reason && hasSteps ? (
+        <div className="mt-1">
           <Markdown source={reason.text} />
+          {canRetry && <p className="m-0 mt-1 text-fg-muted">When done: {resume}</p>}
         </div>
       ) : (
-        <p className="m-0 mt-1.5 text-fg-subtle">No reason was recorded.</p>
+        <>
+          {canRetry && (
+            <ol className="m-0 mt-1 list-decimal pl-5 text-fg-muted">
+              {reason && <li>Read the blocker details below.</li>}
+              <li>Fix the problem, or decide what should happen.</li>
+              <li>{resume}</li>
+            </ol>
+          )}
+          {reason ? (
+            <details open={!canRetry} className="mt-2.5 border-t border-line pt-2">
+              <summary className="cursor-pointer text-[0.75rem] font-medium text-attention">Blocker details</summary>
+              <div className="mt-1.5">
+                <Markdown source={reason.text} />
+              </div>
+            </details>
+          ) : (
+            <p className="m-0 mt-2.5 border-t border-line pt-2 text-fg-subtle">No reason was recorded.</p>
+          )}
+        </>
       )}
     </div>
   )
@@ -269,7 +301,13 @@ export function Task({ id = '' }: { id?: string }) {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-4.5 py-2.5">
           {t.status === 'blocked' && (
-            <Blocked ticket={t} kids={blockedKids(t, tickets)} waits={waits} canRetry={!isParent && (!draft || !!t.mergePending)} />
+            <Blocked
+              ticket={t}
+              kids={blockedKids(t, tickets)}
+              waits={waits}
+              live={lastLive}
+              canRetry={!isParent && (!draft || !!t.mergePending)}
+            />
           )}
           {t.status === 'review' && (
             <section

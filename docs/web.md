@@ -513,6 +513,11 @@ stays in all three; "Run" reuses it and the Worktrees screen discards it. "Stop"
 whenever the ticket's last run is live, because ticket runs share the daemon's limit on live
 runs with chats. Activity: `ticket.done` and `ticket.blocked`.
 
+A blocked ticket's page starts with what a person must do: the run's last message when it has
+`**To unblock:**` steps, otherwise plain steps with the full message folded under "Blocker
+details". The last step says how to go on: reply in the run while it is live, "Retry merge"
+for a blocked merge, else "Mark ready" and "Run".
+
 ## Planner
 
 "Plan" on a top-level `open` ticket without subtickets moves it to `planning` and opens a
