@@ -434,7 +434,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			// tool_use/tool_result pairing is clean and we can ask for a wrap-up summary instead
 			// of a bare "budget exhausted" line. The tool-call/repeat checks below cannot do this
 			// (they fire before results are appended).
-			return a.budgetStop(ctx, ev, fmt.Sprintf("model round budget reached (%d)", budget.MaxModelRounds)), nil
+			return a.budgetStop(ctx, ev, fmt.Sprintf("%s (%d)", RoundBudgetReason, budget.MaxModelRounds))
 		}
 		// A clean turn boundary: all pending tool results from the previous
 		// iteration are appended, so compaction never splits a tool_use pair.
@@ -629,8 +629,8 @@ func budgetExhausted(ev Events, reason string) string {
 // it cannot loop further. Falls back to the canned message if the wrap-up call fails or is empty
 // (e.g. no time left, or a provider error); the wrap-up prompt is dropped in that case so history
 // is not left with an unanswered instruction. Only safe to call at a clean turn boundary (no
-// pending tool_use awaiting its result).
-func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string) string {
+// pending tool_use awaiting its result). A turn cancelled during the wrap-up ends as cancelled.
+func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string) (string, error) {
 	notice(ev, "budget reached: "+reason+"; wrapping up this turn.")
 	if ev.OnBudgetExhausted != nil {
 		ev.OnBudgetExhausted(reason)
@@ -645,10 +645,13 @@ func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string) string
 	assistant, err := a.call(ctx, nil, ev)
 	if err != nil || strings.TrimSpace(assistant.Content) == "" {
 		a.messages = a.messages[:len(a.messages)-1] // drop the unanswered wrap-up prompt
-		return budgetExhaustedMsg(reason)
+		if ctx.Err() == context.Canceled {
+			return "", ctx.Err()
+		}
+		return budgetExhaustedMsg(reason), nil
 	}
 	a.messages = append(a.messages, assistant)
-	return assistant.Content
+	return assistant.Content, nil
 }
 
 func appendStatusLine(content, status string) string {

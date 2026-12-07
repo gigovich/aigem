@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gigovich/aigem/internal/agent"
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/llm"
@@ -344,6 +345,67 @@ func TestATurnWithoutTicketDoneBlocksAndTheNextTurnIsEvaluatedAgain(t *testing.T
 	got = f.next(id, 1)
 	if got.Status != TicketDone || len(got.Runs) != 1 {
 		t.Fatalf("after the second turn = %s, runs %v", got.Status, got.Runs)
+	}
+}
+
+// roundLimit is one turn that uses up its model round budget and then answers the wrap-up.
+func roundLimit(wrapUp string) []reply {
+	var out []reply
+	for i := range agent.DefaultBudgetMaxModelRounds {
+		out = append(out, call("list_dir", fmt.Sprintf(`{"path":".","n":%d}`, i)))
+	}
+	return append(out, say(wrapUp))
+}
+
+func TestARunAtItsRoundLimitContinuesByItself(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("big change")
+	f.script.then(roundLimit("Tests are left.")...)
+	f.script.then(edit(filepath.Join(f.worktree(id), "big.txt"), "big\n", done("Finished.")), say("Done."))
+	f.start(id)
+	got := f.next(id, 0)
+	if got.Status != TicketDone || len(got.Comments) != 1 {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+}
+
+func TestAnotherBudgetStopStillBlocks(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("loop")
+	for range agent.DefaultBudgetMaxRepeatedToolCalls + 1 {
+		f.script.then(call("list_dir", `{"path":"."}`))
+	}
+	f.start(id)
+	got := f.next(id, 0)
+	if got.Status != TicketBlocked || !strings.HasPrefix(lastComment(got), "Budget exhausted: repeated") {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+}
+
+func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("pick a database")
+	f.script.then(roundLimit("Tests are left.")...)
+	f.script.then(say("Which database should I use?"))
+	f.start(id)
+	got := f.next(id, 0)
+	if got.Status != TicketBlocked || lastComment(got) != "Which database should I use?" {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+}
+
+func TestARunThatKeepsHittingItsRoundLimitBlocksAfterTheCap(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("endless change")
+	for i := range maxAutoContinues + 1 {
+		f.script.then(roundLimit(fmt.Sprintf("Still left %d.", i))...)
+	}
+	f.start(id)
+	got := f.next(id, 0)
+	c := lastComment(got)
+	if got.Status != TicketBlocked || len(got.Comments) != 1 || !strings.Contains(c, "Work limit reached") ||
+		!strings.Contains(c, "**To unblock:**") || !strings.HasSuffix(c, "Still left 3.") || f.script.left() != 0 {
+		t.Fatalf("ticket = %s, %d comments, %q", got.Status, len(got.Comments), c)
 	}
 }
 

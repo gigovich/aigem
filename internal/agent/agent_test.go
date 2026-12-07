@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -519,6 +520,56 @@ func TestModelRoundBudgetFallsBackWhenWrapUpFails(t *testing.T) {
 	}
 	if !strings.Contains(ans, "Budget exhausted") || !strings.Contains(ans, "model round budget reached") {
 		t.Fatalf("expected canned fallback on failed wrap-up, got %q", ans)
+	}
+}
+
+// cancelOnWrapUpClient loops on tools and cancels the turn when it is asked for the wrap-up.
+type cancelOnWrapUpClient struct{ cancel context.CancelFunc }
+
+func (c cancelOnWrapUpClient) Stream(ctx context.Context, msgs []llm.Message, toolDefs []llm.Tool,
+	temp float64, onEvent func(llm.StreamEvent)) (llm.Message, error) {
+	if toolDefs != nil {
+		return roundWrapFailClient{}.Stream(ctx, msgs, toolDefs, temp, onEvent)
+	}
+	c.cancel()
+	return llm.Message{}, ctx.Err()
+}
+
+// timeoutOnWrapUpClient loops on tools and runs out of time on the wrap-up.
+type timeoutOnWrapUpClient struct{}
+
+func (timeoutOnWrapUpClient) Stream(ctx context.Context, msgs []llm.Message, toolDefs []llm.Tool,
+	temp float64, onEvent func(llm.StreamEvent)) (llm.Message, error) {
+	if toolDefs != nil {
+		return roundWrapFailClient{}.Stream(ctx, msgs, toolDefs, temp, onEvent)
+	}
+	return llm.Message{}, context.DeadlineExceeded
+}
+
+func TestAWrapUpThatRunsOutOfTimeFallsBackWithoutAnError(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(timeoutOnWrapUpClient{}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
+	if err != nil || !strings.Contains(ans, "Budget exhausted") {
+		t.Fatalf("ans = %q, err = %v", ans, err)
+	}
+}
+
+func TestAnInterruptDuringTheWrapUpEndsTheTurnAsInterrupted(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ag := New(cancelOnWrapUpClient{cancel}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	if _, err := ag.Run(ctx, "implement the ticket", Events{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 

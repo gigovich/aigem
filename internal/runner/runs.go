@@ -151,8 +151,8 @@ type RunRequest struct {
 	Profile string
 	// Tools are registered into the session once it is built, past the mode's tool subset.
 	Tools []tools.Tool
-	// OnTurn is called with every turn_start and turn_end, in order, on a goroutine of the
-	// run's own; a slow call delays only the next one.
+	// OnTurn is called with every turn_start, budget_exhausted and turn_end, in order, on a
+	// goroutine of the run's own; a slow call delays only the next one.
 	OnTurn func(uisession.Event)
 }
 
@@ -509,11 +509,13 @@ func (r *Runs) watch(id string, sess *Session) {
 	}()
 }
 
-// follow hands fn every turn_start and turn_end of the session, in order. It replays from the
-// last event it handed over, so a wake-up that arrives while fn is busy loses nothing.
+// follow hands fn every turn_start, budget_exhausted and turn_end of the session, in order. It
+// replays from the last event it handed over, so a wake-up that arrives while fn is busy loses
+// nothing.
 func follow(sess *Session, fn func(uisession.Event)) {
 	seen := sess.Local.Seq()
-	woke, stop, err := sess.Local.Watch(uisession.KindTurnStart, uisession.KindTurnEnd)
+	woke, stop, err := sess.Local.Watch(uisession.KindTurnStart, uisession.KindBudgetExhausted,
+		uisession.KindTurnEnd)
 	if err != nil {
 		slog.Warn("a run's turns cannot be followed", "err", err)
 		return
@@ -553,7 +555,8 @@ func turnEvents(evs []uisession.Event, err error, running bool) []uisession.Even
 	}
 	var out []uisession.Event
 	for _, ev := range evs {
-		if ev.Kind == uisession.KindTurnStart || ev.Kind == uisession.KindTurnEnd {
+		switch ev.Kind {
+		case uisession.KindTurnStart, uisession.KindBudgetExhausted, uisession.KindTurnEnd:
 			out = append(out, ev)
 		}
 	}

@@ -11,6 +11,9 @@ const (
 	DefaultBudgetMaxDuration          = 20 * time.Minute
 )
 
+// RoundBudgetReason starts the reason a turn stopped at MaxModelRounds.
+const RoundBudgetReason = "model round budget reached"
+
 // TurnBudget bounds one user turn. Zero fields are disabled, which preserves the
 // existing unbounded interactive behavior unless a front-end opts in.
 type TurnBudget struct {

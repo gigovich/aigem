@@ -506,6 +506,14 @@ kept. Untracked files the check leaves, such as `coverage.out` when not ignored,
 changes and keep the worktree. A blocked merge sets `mergePending`, and "Retry merge" repeats
 it. Nothing is pushed.
 
+A turn that stopped at its 40 model round limit ([turn budgets](security.md#turn-budgets))
+without `ticket_done` is not blocked: the daemon sends the run "Automatic continue (n of 3)"
+as a new message and the ticket stays `running`. After 3 such continues the next stop blocks
+the ticket with "Work limit reached", steps to unblock and the run's last message. The count is
+per run and a reply does not reset it. Only the round limit continues: an error, an interrupt,
+a stop, a wall-clock, tool-call or repeated-call limit hit before the round limit, and a
+planner run all end as before.
+
 A blocked ticket keeps its run: typing into it moves the ticket back to `running`. Stopping
 the run blocks the ticket with "stopped by a person", deleting it with "the run was deleted",
 and a daemon restart blocks every running ticket with "the daemon restarted". The worktree
