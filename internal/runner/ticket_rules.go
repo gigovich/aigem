@@ -51,6 +51,9 @@ type Ticket struct {
 	Updated   time.Time `json:"updated"`
 	Comments  []Comment `json:"comments,omitempty"`
 	Runs      []string  `json:"runs,omitempty"`
+	// Attachments holds the metadata of the ticket's files; the bytes live in the
+	// project's state directory, never in this document.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// MergePending marks a blocked ticket whose branch is committed and checked and only waits
 	// for the merge into main.
 	MergePending bool `json:"mergePending,omitempty"`

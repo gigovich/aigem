@@ -26,6 +26,7 @@ type TicketsBackend interface {
 	ReviseTicket(ctx context.Context, project, id, text string) (Ticket, error)
 	Worktrees(ctx context.Context, project string) ([]Worktree, error)
 	DiscardWorktree(ctx context.Context, project, name string) error
+	ReadAttachment(ctx context.Context, project, id, aid string) (Attachment, error)
 }
 
 type Ticket struct {
@@ -81,11 +82,24 @@ type TicketPatch struct {
 	DependsOn *[]string `json:"dependsOn,omitempty"`
 }
 
+// Attachment is one file a ticket holds: its metadata plus the bytes, read by
+// project, ticket and the attachment's opaque id.
+type Attachment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	MIME string `json:"mime"`
+	Data []byte `json:"data"`
+}
+
 // ErrNoTicket is returned for a ticket id the project does not hold.
 var ErrNoTicket = errors.New("web: no such ticket")
 
 // ErrNoWorktree is returned for a worktree name the project does not hold.
 var ErrNoWorktree = errors.New("web: no such worktree")
+
+// ErrNoAttachment is returned for an attachment id the ticket does not hold.
+var ErrNoAttachment = errors.New("web: no such attachment")
 
 const (
 	maxTicketBody   = 64 << 10
