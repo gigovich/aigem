@@ -16,7 +16,7 @@ const META_TICKETS = {
 }
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, repo: '', title: `Title ${id}`, body: '', status: 'open', dependsOn: [], by: 'you',
-  comments: [], runs: [], runnable: false, ...extra,
+  comments: [], runs: [], runnable: false, attachments: [], ...extra,
 })
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -219,6 +219,38 @@ test('a comment is sent and the discussion shows who wrote what', async () => {
   await userEvent.type(screen.getByLabelText('Comment'), 'Keep the 404')
   await userEvent.click(screen.getByRole('button', { name: 'Send comment' }))
   await waitFor(() => expect(h.sent.some((s) => s.path.endsWith('/comments'))).toBe(true))
+})
+
+// The description area shows the ticket's saved files even when the body is
+// empty: a raster image inline with its name, everything else as a download
+// link. The URL is built from the current project and this ticket's id.
+test('the description shows saved attachments: a PNG inline and a document as a link', async () => {
+  await openTask('TCK-8', [
+    ticket('TCK-8', {
+      title: 'With files',
+      attachments: [
+        { id: 'att-1', name: 'screenshot.png', size: 1024, mediaType: 'image/png' },
+        { id: 'att-2', name: 'notes.txt', size: 12, mediaType: 'text/plain' },
+      ],
+    }),
+  ])
+  const files = screen.getByRole('group', { name: 'Attachments' })
+  const img = within(files).getByRole('img', { name: 'screenshot.png' })
+  expect(img).toHaveAttribute('src', '/api/projects/PRJ-1/tickets/TCK-8/attachments/att-1')
+  expect(within(files).getByRole('link', { name: 'notes.txt' })).toHaveAttribute(
+    'href',
+    '/api/projects/PRJ-1/tickets/TCK-8/attachments/att-2',
+  )
+  // The image link carries the name too, so the download keeps it.
+  expect(img.closest('a')).toHaveAttribute('download', 'screenshot.png')
+  // An empty body with files is not "No description.".
+  expect(screen.queryByText('No description.')).not.toBeInTheDocument()
+})
+
+test('an old ticket without attachments shows no empty block', async () => {
+  await openTask('TCK-4', PLAN)
+  expect(screen.queryByRole('group', { name: 'Attachments' })).not.toBeInTheDocument()
+  expect(screen.getByText('No description.')).toBeInTheDocument()
 })
 
 test('an unknown ticket says so', async () => {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from '@/lib/api'
 import { ago } from '@/lib/format'
 import { format, navigate } from '@/lib/route'
-import type { Run, Ticket, TicketStatus } from '@/lib/wire'
+import type { Run, Ticket, TicketAttachment, TicketStatus } from '@/lib/wire'
 import { currentProject, explain, refresh, setBanner, useApp } from '@/state/app'
 import { blockedKids, blocks, personMoves, waitsFor } from '@/state/tickets'
 import { Back } from '@/ui/Back'
@@ -27,6 +27,48 @@ export const BUTTON =
 
 const NEXT_STEP =
   'mb-3 rounded-r-[0.4375rem] border border-l-2 border-line border-l-attention bg-bg px-3 py-2.5'
+
+// The raster types the daemon serves inline (api_tickets.go inlineRasterTypes);
+// anything else is offered as a download, so it is drawn as a link.
+const INLINE_RASTER = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+
+/**
+ * The ticket's saved files, beside the description. The URL is built from the
+ * current project and this ticket's own id, so an attachment can only ever be
+ * fetched from the ticket that holds it - never from a name or a path in the
+ * body.
+ */
+function Attachments({ project, ticket }: { project: string; ticket: Ticket }) {
+  const files = ticket.attachments ?? []
+  if (files.length === 0) return null
+  const url = (a: TicketAttachment) =>
+    `/api/projects/${encodeURIComponent(project)}/tickets/${encodeURIComponent(ticket.id)}/attachments/${encodeURIComponent(a.id)}`
+  return (
+    <div role="group" aria-label="Attachments" className="mt-2.5 flex flex-wrap gap-2.5">
+      {files.map((a) =>
+        INLINE_RASTER.includes(a.mediaType) ? (
+          <a key={a.id} href={url(a)} className="flex max-w-[16rem] flex-col gap-1" download={a.name}>
+            <img
+              src={url(a)}
+              alt={a.name}
+              className="max-h-40 rounded-md border border-line object-contain"
+            />
+            <span className="truncate text-[0.75rem] text-fg-subtle">{a.name}</span>
+          </a>
+        ) : (
+          <a
+            key={a.id}
+            href={url(a)}
+            download={a.name}
+            className="self-start rounded-md border border-line px-2.5 py-1 text-[0.78125rem] text-fg-muted hover:border-line-strong hover:text-fg"
+          >
+            {a.name}
+          </a>
+        ),
+      )}
+    </div>
+  )
+}
 
 function Blocked({
   ticket,
@@ -331,7 +373,10 @@ export function Task({ id = '' }: { id?: string }) {
           />
           {tab === 'overview' && (
             <div className="mt-3">
-              {t.body ? <Markdown source={t.body} /> : <p className="text-fg-subtle">No description.</p>}
+              {t.body ? <Markdown source={t.body} /> : (t.attachments?.length ?? 0) === 0 && (
+                <p className="text-fg-subtle">No description.</p>
+              )}
+              <Attachments project={project} ticket={t} />
               {!t.parent && (
                 <div className="mt-4">
                   <div className="mb-1.5 flex items-center gap-2">

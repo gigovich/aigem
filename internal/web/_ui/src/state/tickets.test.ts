@@ -4,7 +4,7 @@ import { blocks, personMoves, treeRows, waitsFor } from './tickets'
 
 const t = (id: string, status: Ticket['status'], extra: Partial<Ticket> = {}): Ticket => ({
   id, repo: '', title: id, body: '', status, dependsOn: [], by: 'you', comments: [], runs: [],
-  runnable: false, ...extra,
+  runnable: false, attachments: [], ...extra,
 })
 
 const all = [
