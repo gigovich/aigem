@@ -9,6 +9,7 @@ import {
   flash,
   patchNewTicket,
   refresh,
+  selectProject,
   setBanner,
   useApp,
 } from '@/state/app'
@@ -48,8 +49,9 @@ function named(file: File, nth: number): Draft {
 }
 
 export function Tickets() {
-  const { project, tickets, name, newOpen, slots, paused } = useApp((s) => ({
+  const { project, projects, tickets, name, newOpen, slots, paused } = useApp((s) => ({
     project: s.project,
+    projects: s.projects,
     tickets: s.tickets,
     name: currentProject(s)?.name ?? '',
     newOpen: s.newTicketOpen,
@@ -113,6 +115,21 @@ export function Tickets() {
     <>
       <div className="flex flex-none flex-wrap items-center gap-2.5 border-b border-line px-4.5 pt-3.5 pb-3">
         <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.015em]">Tickets</h1>
+        <label className="flex items-center gap-1.5 text-[0.78125rem] text-fg-subtle">
+          Project
+          <select
+            value={project}
+            onChange={(e) => selectProject(e.target.value)}
+            className={INPUT}
+          >
+            {!project && <option value="">No project</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
         {project && (
           <>
             <SegmentedControl
@@ -145,7 +162,7 @@ export function Tickets() {
       {!project ? (
         <EmptyState
           title="Tickets need a project."
-          detail="Choose or add a project in the sidebar. A ticket belongs to a repository inside it."
+          detail="Choose a project above, or add one in the sidebar. A ticket belongs to a repository inside it."
         />
       ) : (
         <DataGrid
