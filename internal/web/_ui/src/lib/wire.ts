@@ -130,6 +130,9 @@ export type TicketStatus = 'open' | 'planning' | 'review' | 'ready' | 'running' 
 
 export type TicketComment = { at: string; by: string; text: string }
 
+/** One of a ticket's files; `mediaType` is what the bytes sniffed as. */
+export type TicketAttachment = { id: string; name: string; size: number; mediaType: string }
+
 /** A project's ticket; `runnable` and `progress` are computed by the daemon. */
 export type Ticket = {
   id: string
@@ -148,6 +151,7 @@ export type Ticket = {
   progress?: { done: number; total: number }
   /** A blocked ticket whose branch is committed and checked and only waits for the merge. */
   mergePending?: boolean
+  attachments: TicketAttachment[]
 }
 
 export type NewTicket = { repo?: string; title: string; body?: string; parent?: string; dependsOn?: string[] }
