@@ -557,3 +557,33 @@ func TestAnEvictionGoesDeepSoItIsRare(t *testing.T) {
 		t.Fatalf("evicted %d of 10 tool results, want all but the newest", evicted)
 	}
 }
+
+func TestEvictDropsTheReasoningOfOldSteps(t *testing.T) {
+	msgs := sample()
+	for i := range msgs {
+		if msgs[i].Role == llm.RoleAssistant {
+			msgs[i].ReasoningContent = strings.Repeat("think ", 50)
+		}
+	}
+	out, freed := evictToolResults(msgs, 1, len(msgs))
+	if out[2].ReasoningContent != "" || out[4].ReasoningContent != "" {
+		t.Fatal("the reasoning of steps before the kept tool results should be dropped")
+	}
+	if out[6].ReasoningContent == "" || out[8].ReasoningContent == "" {
+		t.Fatal("the reasoning of the kept steps must stay")
+	}
+	if msgs[2].ReasoningContent == "" || freed < 2*len(msgs[2].ReasoningContent) {
+		t.Fatalf("eviction changed its input or freed too little: %d", freed)
+	}
+}
+
+func TestTruncationDropsTheLargestReasoning(t *testing.T) {
+	a := &Agent{messages: []llm.Message{
+		{Role: llm.RoleSystem, Content: "sys"},
+		usr("goal"),
+		{Role: llm.RoleAssistant, Content: "short", ReasoningContent: strings.Repeat("think ", 100)},
+	}}
+	if !a.halveLargest() || a.messages[2].ReasoningContent != "" || a.messages[2].Content != "short" {
+		t.Fatalf("the reasoning should go first: %+v", a.messages[2])
+	}
+}

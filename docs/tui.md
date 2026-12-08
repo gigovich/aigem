@@ -88,7 +88,9 @@ context fills. The context window comes from the selected model and follows a `/
 
 1. At `--evict-at-pct` (default 65%) old `read_file` and tool outputs are replaced with an `[output
    elided to save context - re-run <tool> to retrieve it]` placeholder. The tool call itself is
-   kept, and the most recent `--compact-keep-tools` results plus the verbatim tail stay intact. Each
+   kept, and the most recent `--compact-keep-tools` results plus the verbatim tail stay intact. The
+   reasoning of the steps before those results goes too: a self-hosted server gets each step's
+   reasoning back, and in a long run it is most of the context. Each
    eviction makes a local server read the whole prompt again (about 50 s for qwen), so when the
    context would still be above 50% (15 points below the trigger) it also drops every older result
    but the newest, and the next eviction is far off.

@@ -120,11 +120,11 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 }
 
 // evictToolResults performs stage 1 (drop tool outputs older than the keepTools
-// window) and stage 2 (drop every read_file output a later read of the same file
-// covers, and every read of a path edited since). Results at index
+// window, and the reasoning of the steps before it) and stage 2 (drop every read_file output a
+// later read of the same file covers, and every read of a path edited since). Messages at index
 // >= protectFrom are kept verbatim, so the recent verbatim tail is never
 // touched. It returns a new slice and an estimate of the characters freed;
-// message structure is preserved (only RoleTool.Content changes), so every
+// message structure is preserved (only RoleTool.Content and reasoning change), so every
 // invariant holds. Already-elided results are left untouched.
 func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Message, int) {
 	if keepTools < 0 {
@@ -144,6 +144,20 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	out := make([]llm.Message, len(msgs))
 	copy(out, msgs)
 	freed := 0
+	oldBefore := protectFrom
+	if keepFrom < 0 {
+		oldBefore = 0
+	} else if keepFrom < len(toolIdx) {
+		k := toolIdx[keepFrom]
+		for k > 0 && msgs[k].Role != llm.RoleAssistant {
+			k--
+		}
+		oldBefore = min(oldBefore, k)
+	}
+	for i := range oldBefore {
+		freed += len(out[i].ReasoningContent)
+		out[i].ReasoningContent = ""
+	}
 	for pos, i := range toolIdx {
 		if i >= protectFrom {
 			continue
@@ -525,7 +539,8 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		}
 		if freed > 0 {
 			a.messages = newMsgs
-			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output", freed*2/5))
+			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output and reasoning",
+				freed*2/5))
 			a.reportUsage(ev)
 		}
 	}
@@ -600,17 +615,24 @@ func (a *Agent) truncateLargest(ctx context.Context, budget int) bool {
 	return changed
 }
 
-// halveLargest cuts the largest message content in half, and reports whether one was large enough
-// to be worth cutting. The system prompt is never cut, and the goal (the first user message: a
-// ticket run's ticket) only when nothing else is left to cut.
+// halveLargest cuts the largest message content in half, or drops the largest reasoning, and
+// reports whether one was large enough to be worth cutting. The system prompt is never cut, and the
+// goal (the first user message: a ticket run's ticket) only when nothing else is left to cut.
 func (a *Agent) halveLargest() bool {
 	const marker = "\n... [truncated to fit context]"
 	goal := firstUserIndex(a.messages)
-	idx, size := -1, 0
+	idx, size, reasoning := -1, 0, false
 	for i := 1; i < len(a.messages); i++ {
-		if n := len(a.messages[i].Content); n > size && i != goal {
-			idx, size = i, n
+		if n := len(a.messages[i].ReasoningContent); n > size {
+			idx, size, reasoning = i, n, true
 		}
+		if n := len(a.messages[i].Content); n > size && i != goal {
+			idx, size, reasoning = i, n, false
+		}
+	}
+	if reasoning && size >= 256 {
+		a.messages[idx].ReasoningContent = ""
+		return true
 	}
 	if size < 256 && goal > 0 {
 		idx, size = goal, len(a.messages[goal].Content)

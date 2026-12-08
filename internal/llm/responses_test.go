@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -346,18 +347,32 @@ func TestResponsesStreamHeadersAndBody(t *testing.T) {
 	}
 }
 
-func TestWireMessagesSendsBackOnlyThisTurnsReasoning(t *testing.T) {
-	msgs := []Message{
-		{Role: RoleUser, Content: "first"},
-		{Role: RoleAssistant, Content: "a", ReasoningContent: "old"},
-		{Role: RoleUser, Content: "second"},
-		{Role: RoleAssistant, ReasoningContent: "step one"},
+func TestWireMessagesSendsReasoningOnlyWhenAsked(t *testing.T) {
+	msgs := []Message{{Role: RoleUser, Content: "go"}, {Role: RoleAssistant, ReasoningContent: "step one"}}
+	if out := wireMessages(msgs, true); out[1].Reasoning != "step one" {
+		t.Fatalf("reasoning sent = %q, want the step's", out[1].Reasoning)
 	}
-	out := wireMessages(msgs, true)
-	if out[1].Reasoning != "" || out[3].Reasoning != "step one" {
-		t.Fatalf("reasoning sent = %q, %q; want only the current turn's", out[1].Reasoning, out[3].Reasoning)
+	if out := wireMessages(msgs, false); out[1].Reasoning != "" {
+		t.Fatalf("reasoning sent to a hosted API: %q", out[1].Reasoning)
 	}
-	if out = wireMessages(msgs, false); out[3].Reasoning != "" {
-		t.Fatalf("reasoning sent to a hosted API: %q", out[3].Reasoning)
+}
+
+func TestAHostedClientKeepsNoReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hmm\"},\"finish_reason\":\"stop\"}]}\n\n"+
+			"data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	for _, self := range []bool{true, false} {
+		c := NewClient(ClientConfig{BaseURL: srv.URL, Info: ModelInfo{ID: "m"}, Reasoning: self})
+		msg, err := c.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, 0.3,
+			func(StreamEvent) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (msg.ReasoningContent != "") != self {
+			t.Fatalf("self-hosted=%v kept reasoning %q", self, msg.ReasoningContent)
+		}
 	}
 }

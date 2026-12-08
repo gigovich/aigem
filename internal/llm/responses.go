@@ -265,6 +265,7 @@ func (c *ResponsesClient) Stream(ctx context.Context, messages []Message, tools 
 	}
 	msg, usage, err := parseResponsesStream(resp.Body, c.cfg.Info.Provider, onEvent)
 	c.recordUsage(ctx, usage)
+	msg.ReasoningContent = "" // shown live only; ProviderState carries the reasoning back
 	return msg, err
 }
 
