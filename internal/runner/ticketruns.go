@@ -500,7 +500,7 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary))
 			}
 		case tk.Status != TicketRunning:
-		case summary == nil && roundLimit && !ev.Interrupted && ev.Error == "":
+		case summary == nil && (roundLimit || strings.TrimSpace(ev.Text) == "") && !ev.Interrupted && ev.Error == "":
 			t.continueOrBlock(tr, ev)
 		case summary == nil || ev.Interrupted || ev.Error != "":
 			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
@@ -510,11 +510,11 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 	}
 }
 
-// maxAutoContinues is how many times a ticket run that stopped at its model round budget is sent
-// on by itself before its ticket blocks.
+// maxAutoContinues is how many times a ticket run that stopped at its model round budget, or ended
+// a turn with an empty answer, is sent on by itself before its ticket blocks.
 const maxAutoContinues = 5
 
-// continueOrBlock sends a run that stopped at its round budget on with a new turn, or blocks its
+// continueOrBlock sends a run that stopped short (round budget, empty answer) on with a new turn, or blocks its
 // ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person
 // started in between takes the message in; ErrBusy, when that turn just ended, leaves it to them.
 func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
@@ -527,7 +527,7 @@ func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 		return
 	}
 	n := tr.continues.Load() + 1
-	text := fmt.Sprintf("Automatic continue (%d of %d): this turn reached its work limit. Go on from "+
+	text := fmt.Sprintf("Automatic continue (%d of %d): this turn stopped before the work was done. Go on from "+
 		"where you stopped and finish the ticket. Call ticket_done when the work is complete.",
 		n, maxAutoContinues)
 	switch err := t.runs.Apply(tr.run, RunOp{Op: OpSubmit, Text: text}); {

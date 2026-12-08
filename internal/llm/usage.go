@@ -120,6 +120,15 @@ type usageTracker struct {
 	onLimits  []func(Limits)
 }
 
+type usageSinkKey struct{}
+
+// WithUsageSink returns a context under which a model call writes the usage the provider reported
+// for it to *u. One client serves concurrent conversations, so the context is what tells a caller
+// which numbers are its own.
+func WithUsageSink(ctx context.Context, u *Usage) context.Context {
+	return context.WithValue(ctx, usageSinkKey{}, u)
+}
+
 // recordUsage books one call. A zero Usage still counts as a call - the provider
 // simply did not say what it cost (an aborted runaway, or a backend that reports
 // no numbers) - and is tracked separately so the totals stay honest.
@@ -135,6 +144,9 @@ func (t *usageTracker) recordUsage(ctx context.Context, u Usage) {
 	// UsageReport or register another one without deadlocking.
 	subs := slices.Clone(t.onCall)
 	t.mu.Unlock()
+	if sink, ok := ctx.Value(usageSinkKey{}).(*Usage); ok {
+		*sink = u
+	}
 	for _, f := range subs {
 		f(ctx, u, rep)
 	}

@@ -545,10 +545,11 @@ func openResponses(p Provider, m ModelInfo, cred Credential) (Backend, error) {
 	}), nil
 }
 
-// tokenizeURLFor returns the /tokenize endpoint for a local llama provider, else
-// "" (chars/4 estimate).
+// tokenizeURLFor returns the /tokenize endpoint for a provider that may be a llama.cpp server: the
+// local one, or any that needs no auth. A server without the endpoint answers once with an error
+// and is not asked again.
 func tokenizeURLFor(p Provider) string {
-	if p.ID == LocalProviderID {
+	if p.ID == LocalProviderID || p.Auth == AuthNone {
 		return strings.TrimRight(p.BaseURL, "/") + "/tokenize"
 	}
 	return ""

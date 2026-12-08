@@ -47,8 +47,8 @@ func (m ModelInfo) Ref() string {
 type Backend interface {
 	Stream(ctx context.Context, messages []Message, tools []Tool, temperature float64,
 		onEvent func(StreamEvent)) (Message, error)
-	// Tokenize returns an accurate token count when the backend can, else a
-	// chars/4 estimate. Compaction tolerates the estimate.
+	// Tokenize returns an accurate token count, or ErrNoTokenizer when the backend cannot count;
+	// the caller then estimates.
 	Tokenize(ctx context.Context, text string) (int, error)
 	Model() ModelInfo
 	// Endpoint is the base URL actually being called (for display), e.g. the Codex
@@ -67,9 +67,9 @@ func (NoModel) Stream(context.Context, []Message, []Tool, float64, func(StreamEv
 	return Message{}, ErrNoModel
 }
 
-func (NoModel) Tokenize(_ context.Context, text string) (int, error) { return len(text) / 4, nil }
-func (NoModel) Model() ModelInfo                                     { return ModelInfo{} }
-func (NoModel) Endpoint() string                                     { return "" }
+func (NoModel) Tokenize(context.Context, string) (int, error) { return 0, ErrNoTokenizer }
+func (NoModel) Model() ModelInfo                              { return ModelInfo{} }
+func (NoModel) Endpoint() string                              { return "" }
 
 // Ref is a swappable Backend holder shared by the agent and its tools. A live
 // /model switch calls Set once and every component - main agent, subagents, the

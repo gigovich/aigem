@@ -79,7 +79,10 @@ type Client struct {
 	info        ModelInfo
 	auth        func(context.Context) (string, error) // bearer token; nil = no Authorization header
 	headers     map[string]string                     // extra request headers
-	tokenizeURL string                                // POST endpoint for exact counts; "" => chars/4 estimate
+	tokenizeURL string                                // POST endpoint for exact counts; "" => ErrNoTokenizer
+	// noTokenize latches once the tokenize endpoint answers with an error status, so a server
+	// without one costs one request per process.
+	noTokenize atomic.Bool
 	// noUsageOptIn latches once a server has rejected stream_options, so the
 	// fallback costs one 400 per process rather than one per call.
 	noUsageOptIn atomic.Bool
@@ -95,7 +98,7 @@ type ClientConfig struct {
 	Headers   map[string]string
 	MaxTokens int
 	// TokenizeURL, when set, is a POST endpoint returning {"tokens":[...]} for
-	// exact counts (llama.cpp's /tokenize). Empty falls back to chars/4.
+	// exact counts (llama.cpp's /tokenize). Empty means Tokenize has none.
 	TokenizeURL string
 }
 
@@ -288,13 +291,32 @@ func (c *Client) stream(
 // the usage opt-in, which the client has now stopped sending.
 var errUsageOptInRejected = errors.New("llm: server rejected stream_options")
 
+// ErrNoTokenizer is Tokenize's answer when the backend cannot count tokens.
+var ErrNoTokenizer = errors.New("llm: no tokenizer")
+
+// IsContextOverflow reports whether err is a server refusing a request as longer than the model's
+// context window, in the words llama.cpp and OpenAI-style servers use.
+func IsContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"exceed_context_size", "exceeds the available context", "context_length_exceeded",
+		"maximum context length"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // Tokenize returns the number of tokens text encodes to, via llama-server's
 // POST /tokenize endpoint. It is used at the compaction decision point where an
-// accurate count matters more than the cheap chars/4 estimate. Backends without
-// such an endpoint (OpenAI) fall back to the chars/4 estimate.
+// accurate count matters more than an estimate. Without such an endpoint it
+// reports ErrNoTokenizer.
 func (c *Client) Tokenize(ctx context.Context, text string) (int, error) {
-	if c.tokenizeURL == "" {
-		return len(text) / 4, nil
+	if c.tokenizeURL == "" || c.noTokenize.Load() {
+		return 0, ErrNoTokenizer
 	}
 	buf, err := json.Marshal(struct {
 		Content string `json:"content"`
@@ -319,6 +341,7 @@ func (c *Client) Tokenize(ctx context.Context, text string) (int, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		c.noTokenize.Store(true)
 		return 0, fmt.Errorf("llm: tokenize status %d: %s", resp.StatusCode, errBody(resp.Body))
 	}
 	var out struct {

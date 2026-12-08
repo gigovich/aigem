@@ -536,11 +536,12 @@ A turn that stopped at its 40 model round limit ([turn budgets](security.md#turn
 `ticket_done` is not blocked: the daemon sends the run "Automatic continue (n of 5)" as a new
 message and the ticket stays `running`. After 5 such continues the next stop blocks the ticket with
 "Work limit reached", steps to unblock and the run's last message. The count is per run and a reply
-does not reset it. Only the round limit continues: an error, an interrupt, a stop, a wall-clock,
-tool-call or repeated-call limit hit before the round limit, and a planner run all end as before. A
-round-limit stop that will be continued, or after `ticket_done`, skips the model's wrap-up: the next
-turn has the whole history, and a `ticket_done` summary is used as is. The last one, which a
-person reads, keeps it.
+does not reset it. A turn that ends with an empty answer and without `ticket_done` continues the
+same way. Nothing else continues: an error, an interrupt, a stop, a wall-clock, tool-call or
+repeated-call limit hit before the round limit, and a planner run all end as before. A round-limit
+stop that will be continued, or after `ticket_done`, skips the model's wrap-up: the next turn has
+the whole history, and a `ticket_done` summary is used as is. The last one, which a person reads,
+keeps it.
 
 A blocked ticket keeps its run: typing into it moves the ticket back to `running`. Stopping
 the run blocks the ticket with "stopped by a person", deleting it with "the run was deleted",

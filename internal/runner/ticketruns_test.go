@@ -1107,3 +1107,14 @@ func TestAnUnattendedRunIsRefusedADeletionInsteadOfWaitingForAPerson(t *testing.
 		t.Errorf("the refused rm removed notes.txt: %v", err)
 	}
 }
+
+func TestAnEmptyAnswerContinuesInsteadOfBlocking(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("quiet change")
+	f.script.then(say(""), say(""))
+	f.script.then(edit(filepath.Join(f.worktree(id), "q.txt"), "q\n", done("Finished.")), say("Done."))
+	f.start(id)
+	if got := f.next(id, 0); got.Status != TicketDone {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+}

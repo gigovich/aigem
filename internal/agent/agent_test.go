@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -812,3 +815,97 @@ func (c *lateInjectClient) Stream(_ context.Context, msgs []llm.Message, _ []llm
 func (c *lateInjectClient) Tokenize(_ context.Context, t string) (int, error) { return len(t) / 4, nil }
 func (c *lateInjectClient) Model() llm.ModelInfo                              { return llm.ModelInfo{} }
 func (c *lateInjectClient) Endpoint() string                                  { return "" }
+
+func TestTheContextCountIsTheServersOwnPlusWhatCameSince(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n"+
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5000,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(llm.NewClient(llm.ClientConfig{BaseURL: srv.URL, Info: llm.ModelInfo{ID: "m"}}), reg, 0.3, nil, "sys")
+	if _, err := ag.Run(context.Background(), "hi", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := ag.ContextTokens(); n < 5000 || n > 5010 {
+		t.Fatalf("context = %d, want the server's 5000 plus the short reply", n)
+	}
+	ag.messages = append(ag.messages, llm.Message{Role: llm.RoleTool, Content: strings.Repeat("x", 1000)})
+	if n := ag.ContextTokens(); n < 5400 {
+		t.Fatalf("a 1000-byte tool result after the call counts %d in all, want about 400 more", n)
+	}
+	ag.messages[1].Content += " changed"
+	if n := ag.ContextTokens(); n >= 5000 {
+		t.Fatalf("a rewritten history still uses the server's count: %d", n)
+	}
+}
+
+// scriptClient answers each call with the next reply or error.
+type scriptClient struct {
+	replies []llm.Message
+	errs    []error
+	calls   int
+	last    []llm.Message
+}
+
+func (c *scriptClient) Stream(_ context.Context, msgs []llm.Message, _ []llm.Tool, _ float64,
+	_ func(llm.StreamEvent)) (llm.Message, error) {
+	i := c.calls
+	c.calls++
+	c.last = msgs
+	if i < len(c.errs) && c.errs[i] != nil {
+		return llm.Message{}, c.errs[i]
+	}
+	if i < len(c.replies) {
+		return c.replies[i], nil
+	}
+	return llm.Message{Role: llm.RoleAssistant}, nil
+}
+
+func TestAContextOverflowIsTrimmedAndRetriedOnce(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	overflow := errors.New("llm: status 400: request (100016 tokens) exceeds the available context size")
+	fc := &scriptClient{errs: []error{overflow}, replies: []llm.Message{{}, {Role: llm.RoleAssistant, Content: "done"}}}
+	ag := New(fc, reg, 0.3, nil, "")
+	var notes []string
+	ans, err := ag.Run(context.Background(), "go", Events{OnNotice: func(s string) { notes = append(notes, s) }})
+	if err != nil || ans != "done" || fc.calls != 2 {
+		t.Fatalf("ans = %q, err = %v, calls = %d", ans, err, fc.calls)
+	}
+	if !slices.ContainsFunc(notes, func(s string) bool { return strings.Contains(s, "too long") }) {
+		t.Errorf("notices = %q", notes)
+	}
+
+	twice := &scriptClient{errs: []error{overflow, overflow}}
+	if _, err := New(twice, reg, 0.3, nil, "").Run(context.Background(), "go", Events{}); err == nil || twice.calls != 2 {
+		t.Fatalf("a second overflow in a row must end the turn: err = %v, calls = %d", err, twice.calls)
+	}
+}
+
+func TestAnEmptyReplyIsNudgedOnceNotTakenAsTheAnswer(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &scriptClient{replies: []llm.Message{{Role: llm.RoleAssistant}, {Role: llm.RoleAssistant, Content: "done"}}}
+	ans, err := New(fc, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
+	if err != nil || ans != "done" || fc.calls != 2 {
+		t.Fatalf("ans = %q, err = %v, calls = %d", ans, err, fc.calls)
+	}
+	if got := fc.last[len(fc.last)-1]; got.Role != llm.RoleUser || got.Content != emptyReplyNudge {
+		t.Errorf("the retry was not the nudge: %+v", got)
+	}
+
+	silent := &scriptClient{}
+	ans, err = New(silent, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
+	if err != nil || ans != "" || silent.calls != 2 {
+		t.Fatalf("a second empty reply must end the turn: ans = %q, err = %v, calls = %d", ans, err, silent.calls)
+	}
+}

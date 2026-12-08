@@ -330,16 +330,52 @@ func (a *Agent) SetSessionID(id string) {
 	a.sessionID = id
 }
 
-// tokenize returns an accurate token count for text, using the llama-server
-// tokenizer when the client supports it and caching per-text counts (message
-// content is immutable). It falls back to chars/4 when no tokenizer is wired.
-func (a *Agent) tokenize(ctx context.Context, text string) int {
-	if text == "" {
-		return 0
+// servedPrompt is the prompt size the provider reported for a call, with the number and byte size
+// of the messages it sent. It holds while those messages are unchanged: an eviction, a summary or
+// a trim rewrites them, and the count falls back to estimates until the next call.
+type servedPrompt struct{ tokens, msgs, bytes int }
+
+func promptBytes(ms []llm.Message) int {
+	n := 0
+	for _, m := range ms {
+		n += len(messageText(m)) + len(m.Images)
 	}
+	return n
+}
+
+// countTokens is the size of the next request: the provider's count of the last one while it
+// holds, plus count for each message after it; else count for all of them plus the tool schemas.
+func (a *Agent) countTokens(count func(llm.Message) int) int {
+	from, total := 0, a.toolTokens
+	if s := a.served; s.tokens > 0 && s.msgs <= len(a.messages) && promptBytes(a.messages[:s.msgs]) == s.bytes {
+		from, total = s.msgs, s.tokens
+	}
+	for _, m := range a.messages[from:] {
+		total += count(m)
+	}
+	return total
+}
+
+// estimateTokens guesses a message's tokens without a tokenizer. Measured on qwen: tool output
+// (code with line numbers, grep hits) is about 2.5 bytes a token, code 3.3, prose 4 and more.
+func estimateTokens(m llm.Message) int {
+	n := len(messageText(m))
+	if m.Role == llm.RoleTool {
+		n = n * 2 / 5
+	} else {
+		n /= 3
+	}
+	return n + len(m.Images)*ImageTokenEstimate
+}
+
+// tokenize returns an accurate token count for a message, using the llama-server
+// tokenizer when the client has one and caching per-text counts (message
+// content is immutable). Without a tokenizer it estimates.
+func (a *Agent) tokenize(ctx context.Context, m llm.Message) int {
+	text := messageText(m)
 	tok, ok := a.client.(tokenizer)
-	if !ok {
-		return len(text) / 4
+	if text == "" || !ok {
+		return estimateTokens(m)
 	}
 	a.mu.Lock()
 	if a.tokCache == nil {
@@ -347,12 +383,12 @@ func (a *Agent) tokenize(ctx context.Context, text string) int {
 	}
 	if n, hit := a.tokCache[text]; hit {
 		a.mu.Unlock()
-		return n
+		return n + len(m.Images)*ImageTokenEstimate
 	}
 	a.mu.Unlock()
 	n, err := tok.Tokenize(ctx, text)
 	if err != nil {
-		return len(text) / 4
+		return estimateTokens(m)
 	}
 	a.mu.Lock()
 	// Bound the cache: a very long, repeatedly-compacted session would otherwise
@@ -363,7 +399,7 @@ func (a *Agent) tokenize(ctx context.Context, text string) int {
 	}
 	a.tokCache[text] = n
 	a.mu.Unlock()
-	return n
+	return n + len(m.Images)*ImageTokenEstimate
 }
 
 // maxTokCacheEntries bounds the per-message token-count cache.
@@ -384,12 +420,7 @@ const ImageTokenEstimate = 1600
 // accurateTokens sums the token count of the whole conversation at the decision
 // point, where precision matters more than the live gauge's chars/4 estimate.
 func (a *Agent) accurateTokens(ctx context.Context) int {
-	total := 0
-	for _, m := range a.messages {
-		total += a.tokenize(ctx, messageText(m))
-		total += len(m.Images) * ImageTokenEstimate
-	}
-	return total
+	return a.countTokens(func(m llm.Message) int { return a.tokenize(ctx, m) })
 }
 
 // messageText flattens a message to the text that contributes to its token
@@ -471,6 +502,23 @@ func (a *Agent) fitContext(ctx context.Context, ev Events) {
 		notice(ev, "truncated oversized content to fit the context window")
 		a.reportUsage(ev)
 	}
+}
+
+// overflowPct is the share of the window a conversation the server refused as too long is cut to.
+const overflowPct = 70
+
+// shrinkAfterOverflow cuts the conversation back after the server refused it as too long: every
+// tool result but the newest goes, then the largest contents until it is under overflowPct.
+func (a *Agent) shrinkAfterOverflow(ctx context.Context, ev Events) {
+	a.mu.Lock()
+	ctxSize := a.compact.CtxSize
+	a.mu.Unlock()
+	a.messages, _ = evictToolResults(a.messages, 1, len(a.messages))
+	if ctxSize > 0 {
+		a.truncateLargest(ctx, ctxSize*overflowPct/100)
+	}
+	notice(ev, "the request was too long for the model's context window; trimmed old tool output, retrying")
+	a.reportUsage(ev)
 }
 
 // truncateLargest repeatedly halves the largest message Content (never the

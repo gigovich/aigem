@@ -156,6 +156,10 @@ type Agent struct {
 	sessionID  string         // names pre-compaction backups
 	compactSeq int            // backup counter within this session
 	tokCache   map[string]int // accurate per-text token counts (content immutable)
+	// served is the prompt size the provider reported for the last call; toolTokens estimates
+	// the tool schemas that call sent, for when served no longer holds.
+	served     servedPrompt
+	toolTokens int
 }
 
 // WatchSkills registers paths-conditional skills; when a tool touches a matching
@@ -299,22 +303,12 @@ func (a *Agent) Reset() {
 	a.sessionID = ""
 	a.compactSeq = 0
 	a.tokCache = nil
+	a.served = servedPrompt{}
 }
 
-// ContextTokens estimates how many tokens the conversation currently holds
-// (roughly four characters per token).
-func (a *Agent) ContextTokens() int {
-	chars := 0
-	images := 0
-	for _, m := range a.messages {
-		chars += len(m.Content) + len(m.Name)
-		images += len(m.Images)
-		for _, tc := range m.ToolCalls {
-			chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-		}
-	}
-	return chars/4 + images*ImageTokenEstimate
-}
+// ContextTokens is how many tokens the next request would send: the provider's own count of the
+// last one plus an estimate of what was added since.
+func (a *Agent) ContextTokens() int { return a.countTokens(estimateTokens) }
 
 // Inject hands text to the turn currently running, as a user message the model
 // reads before its next round. It reports whether a turn was there to take it,
@@ -420,6 +414,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 
 	stopBlocks := 0
 	autoContinues := 0
+	// An overflow is retried once after a trim, and an empty reply nudged once a turn.
+	overflowed, nudged := false, false
 	lastPlanSig := "" // plan state at the last auto-continue, to detect no progress
 	modelRounds, toolCalls := 0, 0
 	repeatedTools := map[string]int{}
@@ -453,8 +449,15 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			if budgetCtx && ctx.Err() == context.DeadlineExceeded {
 				return a.budgetExhausted(ev, "wall-clock turn timeout reached", modelRounds, toolCalls), nil
 			}
+			if llm.IsContextOverflow(err) && !overflowed {
+				overflowed = true
+				modelRounds--
+				a.shrinkAfterOverflow(ctx, ev)
+				continue
+			}
 			return "", err
 		}
+		overflowed = false
 		a.messages = append(a.messages, assistant)
 		a.reportUsage(ev)
 
@@ -466,6 +469,14 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			notice(ev, "response hit the token cap (see --max-tokens); it may be truncated")
 		}
 
+		if len(assistant.ToolCalls) == 0 && strings.TrimSpace(assistant.Content) == "" && !nudged {
+			// A reasoning model can spend its whole answer on thinking and say nothing. That is
+			// not an answer: drop it and ask once for an action.
+			nudged = true
+			a.messages[len(a.messages)-1] = llm.Message{Role: llm.RoleUser, Content: emptyReplyNudge}
+			notice(ev, "the reply was empty - asking the model to act")
+			continue
+		}
 		if len(assistant.ToolCalls) == 0 {
 			// A message delivered while this round was in flight must not be lost to
 			// the turn ending: the caller was told it was taken, and it queues no
@@ -581,7 +592,11 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 // content and reasoning deltas to the UI.
 func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Message, error) {
 	a.fitContext(ctx, ev)
-	return a.client.Stream(ctx, a.messages, defs, a.temp, func(e llm.StreamEvent) {
+	var used llm.Usage
+	schemas, _ := json.Marshal(defs)
+	a.toolTokens = len(schemas) / 3
+	sent := servedPrompt{msgs: len(a.messages), bytes: promptBytes(a.messages)}
+	msg, err := a.client.Stream(llm.WithUsageSink(ctx, &used), a.messages, defs, a.temp, func(e llm.StreamEvent) {
 		if e.Content != "" && ev.OnContent != nil {
 			ev.OnContent(e.Content)
 		}
@@ -589,6 +604,11 @@ func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Messa
 			ev.OnReasoning(e.Reasoning)
 		}
 	})
+	if used.InputTokens > 0 {
+		sent.tokens = used.InputTokens
+		a.served = sent
+	}
+	return msg, err
 }
 
 // forceAnswer asks the model for a final answer with tools disabled, so a loop
@@ -605,6 +625,10 @@ func (a *Agent) forceAnswer(ctx context.Context, ev Events) (string, error) {
 	a.messages = append(a.messages, assistant)
 	return assistant.Content, nil
 }
+
+// emptyReplyNudge follows a reply with neither text nor a tool call.
+const emptyReplyNudge = "Your last reply was empty: no text and no tool call, so your thinking probably " +
+	"used up the reply. Think briefly. Take the next step now with one tool call, or give your final answer."
 
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {

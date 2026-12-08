@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -469,10 +470,10 @@ func TestRefSwaps(t *testing.T) {
 	if ref.Model().ID != "mb" {
 		t.Fatalf("after swap ref model = %q", ref.Model().ID)
 	}
-	// Tokenize on a no-endpoint client is the chars/4 estimate.
-	n, err := NewClient(ClientConfig{Info: ModelInfo{ID: "x"}}).Tokenize(context.Background(), "abcdefgh")
-	if err != nil || n != 2 {
-		t.Fatalf("tokenize estimate = %d, %v", n, err)
+	// A client without a tokenize endpoint says so, and the caller estimates.
+	bare := NewClient(ClientConfig{Info: ModelInfo{ID: "x"}})
+	if _, err := bare.Tokenize(context.Background(), "abcdefgh"); !errors.Is(err, ErrNoTokenizer) {
+		t.Fatalf("tokenize without an endpoint: %v", err)
 	}
 }
 

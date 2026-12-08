@@ -421,3 +421,13 @@ func TestStreamFallsBackWhenStreamOptionsRejected(t *testing.T) {
 		t.Fatalf("attempts = %d, want one more; the opt-in was retried after a rejection", attempts)
 	}
 }
+
+func TestAUsageSinkGetsItsOwnCallsUsage(t *testing.T) {
+	var c Client
+	var mine Usage
+	c.recordUsage(WithUsageSink(t.Context(), &mine), Usage{InputTokens: 5000, OutputTokens: 7})
+	c.recordUsage(t.Context(), Usage{InputTokens: 9})
+	if mine != (Usage{InputTokens: 5000, OutputTokens: 7}) {
+		t.Fatalf("sink = %+v", mine)
+	}
+}

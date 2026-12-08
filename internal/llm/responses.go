@@ -52,10 +52,9 @@ func (c *ResponsesClient) Model() ModelInfo { return c.cfg.Info }
 // Endpoint returns the Codex backend base URL this adapter calls.
 func (c *ResponsesClient) Endpoint() string { return c.cfg.BaseURL }
 
-// Tokenize falls back to the chars/4 estimate; the Responses backend has no
-// tokenizer endpoint.
-func (c *ResponsesClient) Tokenize(_ context.Context, text string) (int, error) {
-	return len(text) / 4, nil
+// Tokenize reports ErrNoTokenizer: the Responses backend has no tokenizer endpoint.
+func (c *ResponsesClient) Tokenize(context.Context, string) (int, error) {
+	return 0, ErrNoTokenizer
 }
 
 // ---- request encoding ----

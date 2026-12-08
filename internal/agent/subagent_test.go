@@ -386,7 +386,7 @@ func TestASubagentThatOverflowsFailsToItsParentAtOnce(t *testing.T) {
 		!strings.Contains(err.Error(), "exceeds the available context size") {
 		t.Fatalf("the parent should learn why the subagent failed, got %v", err)
 	}
-	if oc.calls != 1 {
-		t.Fatalf("a context overflow must not be retried, got %d calls", oc.calls)
+	if oc.calls != 2 {
+		t.Fatalf("an overflow is retried once after a trim and never by the retry layer, got %d calls", oc.calls)
 	}
 }
