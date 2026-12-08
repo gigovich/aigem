@@ -1,7 +1,102 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { EventRow } from '@/state/eventrow'
 import { Markdown } from './Markdown'
 import { LiveDot } from './StatusChip'
+
+/**
+ * The preview height of a tool row: four lines of its own text, the name
+ * included. A row that fits shows no control at all; one that does not gets a
+ * keyboard-reachable button that opens the text already in hand - never a
+ * fetch, which is what `show all` is for.
+ */
+const PREVIEW_LINES = 4
+
+/**
+ * Whether a preview holds its text.
+ *
+ * Measured rather than counted: a line that wraps at a narrow width is still
+ * one line of text, and only the rendered height says whether four of them
+ * carry it. jsdom lays nothing out - every box measures zero - so there the
+ * line count is the answer, which is also the honest one for a browser that
+ * has not painted yet.
+ */
+function overflowsText(el: HTMLElement | null, text: string): boolean {
+  const lines = text.split('\n').length > PREVIEW_LINES
+  if (!el) return lines
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight)
+  if (!Number.isFinite(lineHeight) || lineHeight <= 0) return lines
+  // A laid-out box that measures nothing has not painted; fall back to lines.
+  if (el.clientHeight === 0 && el.scrollHeight === 0) return lines
+  return el.scrollHeight > el.clientHeight + 1
+}
+
+const ToolText = memo(function ToolText({
+  row: r,
+  onOpenBlob,
+}: {
+  row: EventRow
+  onOpenBlob?: (seq: number) => void
+}) {
+  const body = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+
+  // Re-measured when the text changes and whenever the box is resized, so
+  // text hidden by a narrower window stays reachable through the button.
+  // ResizeObserver is optional: a browser without it still gets the
+  // line-count answer, just not the re-measure on width change.
+  useLayoutEffect(() => {
+    const el = body.current
+    if (!el) return
+    const measure = () => setOverflows(overflowsText(el, r.text))
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [r.text, open])
+
+  const line = r.text.split('\n')[0] ?? r.text
+  return (
+    <div className="min-w-0">
+      <div
+        ref={body}
+        className="overflow-hidden whitespace-pre-wrap break-words"
+        style={{
+          fontFamily: 'var(--mono)',
+          fontSize: '0.78125rem',
+          lineHeight: 1.5,
+          maxHeight: open ? undefined : `calc(${PREVIEW_LINES} * 1.5em)`,
+        }}
+      >
+        {r.text}
+      </div>
+      <div className="flex flex-wrap items-baseline gap-2">
+        {overflows && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="font-mono text-[0.6875rem] text-primary hover:underline"
+          >
+            {open ? 'show less' : 'show more'}
+          </button>
+        )}
+        {r.meta && <span className="font-mono text-[0.6875rem] text-fg-subtle">{r.meta}</span>}
+        {r.blob !== undefined && onOpenBlob && (
+          <button
+            type="button"
+            onClick={() => onOpenBlob(r.blob ?? 0)}
+            aria-label={`Show all output of ${line || 'the tool'} at ${r.time}`}
+            className="font-mono text-[0.6875rem] text-primary hover:underline"
+          >
+            show all
+          </button>
+        )}
+      </div>
+    </div>
+  )
+})
 
 type Props = {
   rows: EventRow[]
@@ -41,6 +136,8 @@ const Row = memo(function Row({
           </details>
         ) : r.prose ? (
           <Markdown source={r.text} className={r.phase ? 'min-w-0 font-medium text-fg' : 'min-w-0'} />
+        ) : r.mono ? (
+          <ToolText row={r} onOpenBlob={onOpenBlob} />
         ) : (
           <span
             className="overflow-hidden text-ellipsis whitespace-nowrap"
@@ -53,17 +150,6 @@ const Row = memo(function Row({
           >
             {r.text}
           </span>
-        )}
-        {r.meta && <span className="flex-none font-mono text-[0.6875rem] text-fg-subtle">{r.meta}</span>}
-        {r.blob !== undefined && onOpenBlob && (
-          <button
-            type="button"
-            onClick={() => onOpenBlob(r.blob ?? 0)}
-            aria-label={`Show all output of ${r.text || 'the tool'} at ${r.time}`}
-            className="flex-none font-mono text-[0.6875rem] text-primary hover:underline"
-          >
-            show all
-          </button>
         )}
       </div>
     </div>

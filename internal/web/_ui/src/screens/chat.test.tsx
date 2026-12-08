@@ -1019,9 +1019,13 @@ test('the answer a turn ends with wraps and renders its markdown', async () => {
   expect(within(log).getByText('devinlab/').closest('[class*="whitespace-nowrap"]')).toBeNull()
 })
 
-test('a tool row stays one line', async () => {
+// A tool row is a preview, not a paragraph: its text wraps and is clamped to
+// four lines, and a row that fits shows no expand control at all.
+test('a short tool row shows its arguments without an expand control', async () => {
   const h = await attached()
   h.emit({ seq: 1, time: '2026-09-08T12:00:01Z', kind: EventKind.ToolStart, name: 'read_file', args: { path: '/a/b' } })
   const row = await screen.findByText(/read_file/)
-  expect(row.className).toContain('whitespace-nowrap')
+  expect(row.className).toContain('whitespace-pre-wrap')
+  expect(row.className).toContain('overflow-hidden')
+  expect(screen.queryByRole('button', { name: 'show more' })).not.toBeInTheDocument()
 })

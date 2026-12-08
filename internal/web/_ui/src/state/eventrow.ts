@@ -52,18 +52,56 @@ const SILENT = new Set<string>([
   EventKind.Desync,
 ])
 
+/**
+ * The argument keys a tool is most likely to be judged by, in the order they
+ * are worth reading. The first one present leads; the rest are appended rather
+ * than dropped, because a row that shows only the command hides the flag that
+ * made it dangerous.
+ */
+const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'skill']
+
+function scalar(v: unknown): string {
+  if (typeof v === 'string') return v.trim()
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  return ''
+}
+
 function toolText(e: RunEvent): string {
-  if (!e.args) return e.name ?? 'tool'
-  // The argument line is whatever the tool was given; a path or a command is
-  // the useful half and the rest is noise in a one-line row.
+  const name = e.name ?? 'tool'
+  if (!e.args || typeof e.args !== 'object') return name
   const args = e.args as Record<string, unknown>
-  const first = ['path', 'file_path', 'command', 'pattern', 'query'].find(
-    (k) => typeof args[k] === 'string',
-  )
+  const parts: string[] = []
+  const seen = new Set<string>()
+  for (const key of ARG_KEYS) {
+    const v = scalar(args[key])
+    if (v) {
+      parts.push(v)
+      seen.add(key)
+    }
+  }
+  for (const [key, v] of Object.entries(args)) {
+    if (seen.has(key)) continue
+    const s = scalar(v)
+    if (s) parts.push(`${key}=${s}`)
+  }
   // Through `readable`: a path with a bidi override in it displays as one name
   // and is another, and the timeline is where a person reads back what the
   // agent actually did.
-  return first ? `${e.name ?? 'tool'} ${readable(String(args[first]))}` : (e.name ?? 'tool')
+  return parts.length ? `${name} ${readable(parts.join(' · '))}` : name
+}
+
+/**
+ * A tool result as the timeline draws it: the name, the error when there is
+ * one, and the output the daemon sent - which may be many lines, and is the
+ * reason the row can be opened at all.
+ */
+function resultText(e: RunEvent): string {
+  const name = e.name ?? 'tool'
+  const parts = [name]
+  if (e.error) parts.push(readable(e.error))
+  const out = e.text?.trim()
+  if (out) parts.push(readable(out))
+  return parts.join('\n')
 }
 
 export function toRow(e: RunEvent): EventRow | null {
@@ -129,7 +167,7 @@ export function toRow(e: RunEvent): EventRow | null {
         ...base,
         glyph: e.error ? '×' : '✓',
         color: e.error ? 'var(--danger)' : 'var(--success)',
-        text: e.error ? (e.error ?? '') : (e.name ?? 'tool'),
+        text: resultText(e),
         meta: e.bytes ? sizeOf(e.bytes) : '',
         blob: e.blob ? e.seq : undefined,
         level: 1 + sub,
