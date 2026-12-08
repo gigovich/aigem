@@ -249,6 +249,13 @@ func planLock(rows []Ticket, parent, run string) error {
 	return nil
 }
 
+// autoPlanWaits says whether t is an open top-level ticket that auto-plans and has never been
+// planned: the dispatcher starts its plan once, when a slot frees. A rejected plan keeps its
+// run history, so it waits for a person instead.
+func autoPlanWaits(t Ticket, hasKids bool) bool {
+	return t.AutoPlan && t.Parent == "" && t.Status == TicketOpen && !hasKids && len(t.Runs) == 0
+}
+
 // plannable refuses a ticket a planner cannot take: only an open top-level ticket without
 // subtickets is planned.
 func plannable(t Ticket, hasKids bool) error {

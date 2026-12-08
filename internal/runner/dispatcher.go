@@ -78,7 +78,8 @@ func (d *Dispatcher) loop() {
 	}
 }
 
-// pass fills the free slots of every project and reports whether the dispatcher goes on.
+// pass fills the free slots of every project - runnable tickets first, then the open
+// auto-plan tickets that were never planned - and reports whether the dispatcher goes on.
 func (d *Dispatcher) pass() bool {
 	if d.held {
 		return true
@@ -93,40 +94,61 @@ projects:
 			slog.Warn("the dispatcher could not read a project's tickets", "project", p.ID, "err", err)
 			continue
 		}
+		// A parent's summary is not a run; a plan in progress holds a slot like an execution.
 		running := 0
 		for _, v := range views {
-			if v.Status == TicketRunning && v.Progress == nil {
+			if v.Status == TicketRunning && v.Progress == nil || v.Status == TicketPlanning {
 				running++
 			}
 		}
-		for _, v := range views {
-			if running >= p.Slots {
-				break
-			}
-			if !v.Runnable {
-				continue
-			}
-			run, err := d.runs.Start(d.ctx, p.ID, v.ID)
-			switch {
-			case err == nil:
-				running++
-				d.started(p.ID, v, run.ID)
-			case errors.Is(err, ErrRunsClosed), d.ctx.Err() != nil:
-				return false
-			case errors.As(err, new(startingRefusal)), errors.Is(err, ErrNoTicket):
-			case errors.As(err, new(*TicketRefusal)):
-				reason := "the dispatcher could not start it: " + err.Error()
-				if b, berr := d.tickets.Block(p.ID, v.ID, reason); berr == nil {
-					d.runs.finished(p.ID, b, reason)
+		// Executions first, then the open auto-plan tickets that were never planned, each in
+		// the order they were created.
+		for _, plan := range []bool{false, true} {
+			for _, v := range views {
+				if running >= p.Slots {
+					break
 				}
-			default:
-				slog.Warn("the dispatcher waits for its next tick", "project", p.ID, "ticket", v.ID,
-					"err", err)
-				d.held = true
-				if errors.Is(err, ErrTooManyRuns) {
-					return true
+				if plan != autoPlanWaits(v.Ticket, v.Progress != nil) {
+					continue
 				}
-				continue projects
+				if !plan && !v.Runnable {
+					continue
+				}
+				if d.ctx.Err() != nil {
+					return false
+				}
+				var run RunView
+				var err error
+				if plan {
+					run, err = d.runs.Plan(d.ctx, p.ID, v.ID)
+				} else {
+					run, err = d.runs.Start(d.ctx, p.ID, v.ID)
+				}
+				switch {
+				case err == nil:
+					running++
+					d.started(p.ID, v, run.ID)
+				case errors.Is(err, ErrRunsClosed), d.ctx.Err() != nil:
+					return false
+				case errors.As(err, new(startingRefusal)), errors.Is(err, ErrNoTicket):
+				case errors.As(err, new(*TicketRefusal)):
+					if plan {
+						// A person changed the ticket under the pass; it waits for the next one.
+						continue
+					}
+					reason := "the dispatcher could not start it: " + err.Error()
+					if b, berr := d.tickets.Block(p.ID, v.ID, reason); berr == nil {
+						d.runs.finished(p.ID, b, reason)
+					}
+				default:
+					slog.Warn("the dispatcher waits for its next tick", "project", p.ID, "ticket", v.ID,
+						"err", err)
+					d.held = true
+					if errors.Is(err, ErrTooManyRuns) {
+						return true
+					}
+					continue projects
+				}
 			}
 		}
 	}

@@ -92,7 +92,8 @@ func TestTheDispatcherFillsFreeSlotsOldestFirst(t *testing.T) {
 	f.plan(planMe)
 	f.start(mine)
 
-	f.setDispatch(3, false)
+	// planMe's plan and mine's run hold two slots, so four leave room for first and step.
+	f.setDispatch(4, false)
 	d := f.dispatcher()
 	f.pass(d)
 	for id, want := range map[string]string{
@@ -104,10 +105,10 @@ func TestTheDispatcherFillsFreeSlotsOldestFirst(t *testing.T) {
 		}
 	}
 
-	f.setDispatch(4, false)
+	f.setDispatch(5, false)
 	f.pass(d)
 	if s := f.ticket(last).Status; s != TicketRunning {
-		t.Fatalf("with a fourth slot last is %s, want running", s)
+		t.Fatalf("with a fifth slot last is %s, want running", s)
 	}
 	for _, id := range []string{first, step.ID, last} {
 		if f.count("started: "+id+" "+runIDPrefix) != 1 {
@@ -362,6 +363,215 @@ func TestADispatcherIgnoresATicketDeletedUnderIt(t *testing.T) {
 	f.pass(d)
 	if got, _ := listed.Get(f.project, v.ID); got.Status != TicketReady || len(got.Comments) != 0 || d.held {
 		t.Fatalf("ticket = %s %+v, held %v; want ready, untouched, not held", got.Status, got.Comments, d.held)
+	}
+}
+
+// autoOpen makes an open top-level ticket that auto-plans.
+func (f *fixture) autoOpen(title string) string {
+	f.t.Helper()
+	v, err := f.tickets.Create(f.project, NewTicket{Title: title, Body: "Plan " + title + ".", AutoPlan: true})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v.ID
+}
+
+// autoPlan drives one auto-plan ticket to review through the real planner: the scripted model
+// plans one subticket, and the ticket lands in review, freeing its slot.
+func (f *fixture) autoPlan(id string) {
+	f.t.Helper()
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
+	v := f.plan(id)
+	f.next(id, 0)
+	f.idle(v.ID)
+	if s := f.ticket(id).Status; s != TicketReview {
+		f.t.Fatalf("%s is %s after planning, want review", id, s)
+	}
+}
+
+// autoPlanOpened drives an auto-plan ticket whose planner run the dispatcher already opened:
+// it scripts the plan to land in review, freeing the slot.
+func (f *fixture) autoPlanOpened(id string) {
+	f.t.Helper()
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
+	tk := f.ticket(id)
+	if len(tk.Runs) == 0 {
+		f.t.Fatalf("%s has no run, want the dispatcher to have opened one", id)
+	}
+	f.idle(tk.Runs[len(tk.Runs)-1])
+	f.next(id, 0)
+	if s := f.ticket(id).Status; s != TicketReview {
+		f.t.Fatalf("%s is %s after planning, want review", id, s)
+	}
+}
+
+func TestTheDispatcherPlansAutoTicketsWhenASlotFrees(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	one, two := f.autoOpen("one"), f.autoOpen("two")
+	f.setDispatch(1, false)
+	d := f.dispatcher()
+
+	f.pass(d)
+	if s := f.ticket(one).Status; s != TicketPlanning {
+		t.Fatalf("one is %s, want planning", s)
+	}
+	if s := f.ticket(two).Status; s != TicketOpen {
+		t.Fatalf("two is %s, want open while the slot is taken", s)
+	}
+	if f.count("started: "+one+" "+runIDPrefix) != 1 {
+		t.Errorf("told %v, want one start of one", f.said())
+	}
+
+	// The plan reaches review, freeing the slot; the next pass starts exactly one more plan.
+	f.autoPlanOpened(one)
+	f.pass(d)
+	if s := f.ticket(one).Status; s != TicketReview {
+		t.Errorf("one is %s, want review", s)
+	}
+	if s := f.ticket(two).Status; s != TicketPlanning {
+		t.Fatalf("two is %s, want planning", s)
+	}
+	if f.count("started: "+two+" "+runIDPrefix) != 1 {
+		t.Errorf("told %v, want one start of two", f.said())
+	}
+
+	// A later pass must not plan the ticket a second time.
+	f.pass(d)
+	if n := len(f.ticket(two).Runs); n != 1 {
+		t.Errorf("two has runs %v, want one", f.ticket(two).Runs)
+	}
+	if f.count("started: ") != 2 {
+		t.Errorf("told %v, want only the two starts", f.said())
+	}
+}
+
+func TestTheDispatcherLeavesAutoTicketsAlone(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	// A top-level ticket with a subticket is not planned again.
+	goal := f.autoOpen("goal")
+	kid, err := f.tickets.Create(f.project, NewTicket{Title: "kid", Parent: goal, AutoPlan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A subticket never auto-plans, even with the flag on.
+	other := f.openTicket("other")
+	sub, err := f.tickets.Create(f.project, NewTicket{Title: "sub", Parent: other, AutoPlan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A ticket without the flag waits for a person.
+	plain := f.openTicket("plain")
+	// A rejected plan keeps its run history and is not planned again.
+	rejected := f.autoOpen("rejected")
+	f.autoPlan(rejected)
+	if _, err := f.tr.Reject(f.project, rejected, "too big"); err != nil {
+		f.t.Fatal(err)
+	}
+	// The one open auto-plan ticket without a plan takes the slot.
+	waiting := f.autoOpen("waiting")
+	f.setDispatch(1, false)
+	d := f.dispatcher()
+	f.pass(d)
+	if s := f.ticket(waiting).Status; s != TicketPlanning {
+		t.Fatalf("waiting is %s, want planning", s)
+	}
+	for id, want := range map[string]string{
+		goal: TicketOpen, kid.ID: TicketOpen, sub.ID: TicketOpen,
+		plain: TicketOpen, rejected: TicketOpen,
+	} {
+		if got := f.ticket(id).Status; got != want {
+			t.Errorf("%s is %s, want %s", id, got, want)
+		}
+	}
+	if f.count("started: ") != 1 {
+		t.Errorf("told %v, want only the waiting's start", f.said())
+	}
+}
+
+func TestPauseKeepsAutoTicketsWaiting(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.autoOpen("paused")
+	f.setDispatch(1, true)
+	d := f.dispatcher()
+	f.pass(d)
+	if s := f.ticket(id).Status; s != TicketOpen {
+		t.Fatalf("while paused the ticket is %s, want open", s)
+	}
+	f.setDispatch(1, false)
+	f.pass(d)
+	if s := f.ticket(id).Status; s != TicketPlanning {
+		t.Fatalf("after resume the ticket is %s, want planning", s)
+	}
+}
+
+func TestAPlanHoldsASlotAgainstExecutions(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	// A ticket already planning holds the slot; a ready ticket waits for it.
+	planning := f.autoOpen("planning")
+	f.script.then(hold())
+	f.setDispatch(1, false)
+	d := f.dispatcher()
+	f.pass(d)
+	if s := f.ticket(planning).Status; s != TicketPlanning {
+		t.Fatalf("planning is %s, want planning", s)
+	}
+	ready := f.ready("ready")
+	f.pass(d)
+	if s := f.ticket(ready).Status; s != TicketReady {
+		t.Fatalf("ready is %s, want ready while the plan holds the slot", s)
+	}
+}
+
+func TestTheDispatcherPlansAutoTicketsInCreationOrder(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	first, second := f.autoOpen("first"), f.autoOpen("second")
+	f.script.then(hold(), hold())
+	f.setDispatch(2, false)
+	d := f.dispatcher()
+	f.pass(d)
+	for id, want := range map[string]string{first: TicketPlanning, second: TicketPlanning} {
+		if got := f.ticket(id).Status; got != want {
+			t.Errorf("%s is %s, want %s", id, got, want)
+		}
+	}
+	if said := f.said(); len(said) != 2 || !strings.HasPrefix(said[0], "started: "+first+" ") ||
+		!strings.HasPrefix(said[1], "started: "+second+" ") {
+		t.Errorf("told %v, want the two plans in creation order", said)
+	}
+}
+
+func TestAStoppedDispatcherNeverPlansAnAutoTicket(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.autoOpen("cancelled")
+	f.setDispatch(1, false)
+	d := f.dispatcher()
+	d.cancel()
+	if d.pass() {
+		t.Fatal("a pass after Close went on")
+	}
+	if v := f.ticket(id); v.Status != TicketOpen || len(v.Comments) != 0 {
+		t.Errorf("ticket = %s %+v, want open and untouched", v.Status, v.Comments)
+	}
+}
+
+func TestAPlanRefusedUnderThePassWaitsForTheNextOne(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.autoOpen("changed")
+	f.setDispatch(1, false)
+	d := f.dispatcher()
+	// A person adds a subticket under the pass; the plan is refused and the ticket is left as
+	// the person changed it.
+	if _, err := f.tickets.Create(f.project, NewTicket{Title: "sub", Parent: id}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass(d)
+	if v := f.ticket(id); v.Status != TicketOpen || len(v.Comments) != 0 {
+		t.Fatalf("ticket = %s %+v, want open and untouched", v.Status, v.Comments)
+	}
+	if f.count("started: ") != 0 {
+		t.Errorf("told %v, want no start", f.said())
 	}
 }
 
