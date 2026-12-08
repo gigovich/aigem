@@ -28,7 +28,7 @@ type Message struct {
 	Role             Role       `json:"role"`
 	Content          string     `json:"content"`
 	Images           []Image    `json:"images,omitempty"`
-	ReasoningContent string     `json:"-"` // shown live, never sent back to the server
+	ReasoningContent string     `json:"-"` // sent back by wireMessages only within the current turn
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 	Name             string     `json:"name,omitempty"`
@@ -80,6 +80,7 @@ type Client struct {
 	auth        func(context.Context) (string, error) // bearer token; nil = no Authorization header
 	headers     map[string]string                     // extra request headers
 	tokenizeURL string                                // POST endpoint for exact counts; "" => ErrNoTokenizer
+	reasoning   bool                                  // send the current turn's reasoning back
 	// noTokenize latches once the tokenize endpoint answers that it has none (a 4xx, or a body
 	// without tokens), so such a server costs one request per process. A 5xx or a network error
 	// may pass and does not latch.
@@ -101,6 +102,9 @@ type ClientConfig struct {
 	// TokenizeURL, when set, is a POST endpoint returning {"tokens":[...]} for
 	// exact counts (llama.cpp's /tokenize). Empty means Tokenize has none.
 	TokenizeURL string
+	// Reasoning sends the current turn's reasoning back. Only a self-hosted server gets it: a
+	// hosted API may reject the field.
+	Reasoning bool
 }
 
 // NewClient builds a chat-completions Client from cfg.
@@ -113,6 +117,7 @@ func NewClient(cfg ClientConfig) *Client {
 		auth:        cfg.Auth,
 		headers:     cfg.Headers,
 		tokenizeURL: cfg.TokenizeURL,
+		reasoning:   cfg.Reasoning,
 	}
 }
 
@@ -122,6 +127,7 @@ func New(baseURL, model string) *Client {
 	return NewClient(ClientConfig{
 		BaseURL:     base,
 		Info:        ModelInfo{Provider: "local", ID: model},
+		Reasoning:   true,
 		TokenizeURL: base + "/tokenize",
 	})
 }
@@ -151,6 +157,7 @@ type streamOptions struct {
 type chatMessage struct {
 	Role       Role       `json:"role"`
 	Content    any        `json:"content"`
+	Reasoning  string     `json:"reasoning_content,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
@@ -159,9 +166,20 @@ type chatMessage struct {
 // wireMessages converts our provider-neutral messages to OpenAI chat-completions
 // wire shape. ProviderState is deliberately not represented here, and user turns
 // with images use multimodal content parts instead of the legacy string content.
-func wireMessages(msgs []Message) []chatMessage {
+// With reasoning, the reasoning of the steps since the last user message goes back: a model
+// whose own steps show no reasoning stops reasoning.
+func wireMessages(msgs []Message, reasoning bool) []chatMessage {
+	lastUser := len(msgs)
+	if reasoning {
+		lastUser = -1
+		for i, m := range msgs {
+			if m.Role == RoleUser {
+				lastUser = i
+			}
+		}
+	}
 	out := make([]chatMessage, 0, len(msgs))
-	for _, m := range msgs {
+	for i, m := range msgs {
 		cm := chatMessage{
 			Role:       m.Role,
 			Content:    m.Content,
@@ -171,6 +189,9 @@ func wireMessages(msgs []Message) []chatMessage {
 		}
 		if len(m.Images) > 0 && m.Role == RoleUser {
 			cm.Content = chatContentParts(m.Content, m.Images)
+		}
+		if i > lastUser {
+			cm.Reasoning = m.ReasoningContent
 		}
 		out = append(out, cm)
 	}
@@ -224,7 +245,7 @@ func (c *Client) stream(
 	}
 	reqBody := chatRequest{
 		Model:       c.info.ID,
-		Messages:    wireMessages(messages),
+		Messages:    wireMessages(messages, c.reasoning),
 		Tools:       tools,
 		Temperature: temperature,
 		MaxTokens:   c.MaxTokens,

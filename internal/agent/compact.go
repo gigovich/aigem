@@ -376,7 +376,7 @@ type servedPrompt struct {
 func promptBytes(ms []llm.Message) int {
 	n := 0
 	for _, m := range ms {
-		n += len(m.Content) + len(m.Name) + len(m.Images)
+		n += len(m.Content) + len(m.ReasoningContent) + len(m.Name) + len(m.Images)
 		for _, tc := range m.ToolCalls {
 			n += len(tc.Function.Name) + len(tc.Function.Arguments)
 		}
@@ -488,6 +488,7 @@ func (a *Agent) accurateTokens(ctx context.Context) int {
 func messageText(m llm.Message) string {
 	var b strings.Builder
 	b.WriteString(m.Content)
+	b.WriteString(m.ReasoningContent)
 	b.WriteString(m.Name)
 	for _, tc := range m.ToolCalls {
 		b.WriteString(tc.Function.Name)

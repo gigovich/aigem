@@ -527,6 +527,7 @@ func openCompletions(p Provider, m ModelInfo, token func(context.Context) (strin
 		Headers:     p.Headers,
 		MaxTokens:   maxTokens,
 		TokenizeURL: tokenizeURLFor(p),
+		Reasoning:   p.Auth == AuthNone,
 	})
 }
 

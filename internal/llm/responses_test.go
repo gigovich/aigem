@@ -273,7 +273,7 @@ data: {"type":"response.failed","response":{"error":{"message":"boom"}}}
 // wireMessages must drop provider_state so it never leaks to chat-completions.
 func TestWireMessagesStripsProviderState(t *testing.T) {
 	msgs := []Message{{Role: RoleAssistant, Content: "x", ProviderState: json.RawMessage(`[{"a":1}]`)}}
-	out := wireMessages(msgs)
+	out := wireMessages(msgs, false)
 	wire, err := json.Marshal(out[0])
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestWireMessagesStripsProviderState(t *testing.T) {
 }
 
 func TestWireMessagesEncodesImages(t *testing.T) {
-	out := wireMessages([]Message{{Role: RoleUser, Content: "what is this?", Images: []Image{{MediaType: "image/png", Data: "AAA="}}}})
+	out := wireMessages([]Message{{Role: RoleUser, Content: "what is this?", Images: []Image{{MediaType: "image/png", Data: "AAA="}}}}, false)
 	wire, err := json.Marshal(out[0])
 	if err != nil {
 		t.Fatal(err)
@@ -343,5 +343,21 @@ func TestResponsesStreamHeadersAndBody(t *testing.T) {
 	}
 	if gotBeta != "responses=experimental" || gotOrig != "codex_cli_rs" || gotSession == "" {
 		t.Fatalf("beta=%q orig=%q session=%q", gotBeta, gotOrig, gotSession)
+	}
+}
+
+func TestWireMessagesSendsBackOnlyThisTurnsReasoning(t *testing.T) {
+	msgs := []Message{
+		{Role: RoleUser, Content: "first"},
+		{Role: RoleAssistant, Content: "a", ReasoningContent: "old"},
+		{Role: RoleUser, Content: "second"},
+		{Role: RoleAssistant, ReasoningContent: "step one"},
+	}
+	out := wireMessages(msgs, true)
+	if out[1].Reasoning != "" || out[3].Reasoning != "step one" {
+		t.Fatalf("reasoning sent = %q, %q; want only the current turn's", out[1].Reasoning, out[3].Reasoning)
+	}
+	if out = wireMessages(msgs, false); out[3].Reasoning != "" {
+		t.Fatalf("reasoning sent to a hosted API: %q", out[3].Reasoning)
 	}
 }
