@@ -426,6 +426,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		for _, text := range a.takeInjected() {
 			a.messages = append(a.messages, llm.Message{Role: llm.RoleUser, Content: text})
 			notice(ev, "message delivered mid-turn")
+			idleRounds = 0
 		}
 		// Loop top: the previous iteration's tool results are already appended, so the
 		// tool_use/tool_result pairing is clean and we can ask for a wrap-up summary instead
@@ -542,6 +543,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		}
 
 		if budget.MaxToolCalls > 0 && toolCalls+len(assistant.ToolCalls) > budget.MaxToolCalls {
+			a.notRun(assistant.ToolCalls)
 			return a.budgetExhausted(ev, fmt.Sprintf("tool-call budget exhausted (%d)", budget.MaxToolCalls),
 				modelRounds, toolCalls), nil
 		}
@@ -551,6 +553,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 				sig := tc.Function.Name + "\x00" + tc.Function.Arguments
 				repeatedTools[sig]++
 				if repeatedTools[sig] > budget.MaxRepeatedToolCalls {
+					a.notRun(assistant.ToolCalls)
 					return a.budgetExhausted(ev, "repeated tool-call budget exhausted for "+tc.Function.Name,
 						modelRounds, toolCalls), nil
 				}
@@ -735,6 +738,15 @@ func (a *Agent) budgetExhausted(ev Events, reason string, rounds, calls int) str
 		ev.OnBudgetExhausted(reason)
 	}
 	return a.stopStatus(reason, rounds, calls)
+}
+
+// notRun answers each of a stopped batch's tool calls, so the history a person's next turn sends
+// has no tool call without a result, which a provider refuses.
+func (a *Agent) notRun(calls []llm.ToolCall) {
+	for _, tc := range calls {
+		a.messages = append(a.messages, llm.Message{Role: llm.RoleTool, ToolCallID: tc.ID, Name: tc.Function.Name,
+			Content: "error: not run: the turn stopped at its budget"})
+	}
 }
 
 // budgetStop ends a turn that hit a runaway-protection limit by asking the model for a short

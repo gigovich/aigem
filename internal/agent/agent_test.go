@@ -615,6 +615,17 @@ func TestRepeatedReadToolLoopHitsBudget(t *testing.T) {
 	if len(notices) == 0 || !strings.Contains(notices[len(notices)-1], "budget exhausted") {
 		t.Fatalf("expected budget notice, got %v", notices)
 	}
+	answered := map[string]bool{}
+	for _, m := range ag.Messages() {
+		answered[m.ToolCallID] = answered[m.ToolCallID] || m.Role == llm.RoleTool
+	}
+	for _, m := range ag.Messages() {
+		for _, tc := range m.ToolCalls {
+			if !answered[tc.ID] {
+				t.Fatalf("tool call %s has no result: a person's next turn would be refused", tc.ID)
+			}
+		}
+	}
 }
 
 func TestToolCallBudget(t *testing.T) {

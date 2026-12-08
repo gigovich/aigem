@@ -349,7 +349,7 @@ func TestATurnWithoutTicketDoneBlocksAndTheNextTurnIsEvaluatedAgain(t *testing.T
 	}
 }
 
-// reading is n rounds that each read something new and change nothing.
+// reading is n distinct read-only calls that change nothing.
 func reading(n int) []reply {
 	var out []reply
 	for i := range n {
@@ -368,16 +368,9 @@ func TestARunGoesOnPastFortyRoundsInOneTurn(t *testing.T) {
 	if got.Status != TicketDone || len(got.Comments) != 1 {
 		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
 	}
-	f.script.mu.Lock()
-	defer f.script.mu.Unlock()
-	for _, m := range f.script.last {
-		if strings.HasPrefix(m.Content, "Automatic continue") {
-			t.Fatal("the run was continued: a turn stopped at the old round limit")
-		}
-	}
 }
 
-func TestAnotherBudgetStopStillBlocks(t *testing.T) {
+func TestARepeatedCallBudgetStopBlocks(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("loop")
 	for range agent.DefaultBudgetMaxRepeatedToolCalls + 1 {

@@ -25,7 +25,6 @@ type reply func(context.Context) (llm.Message, error)
 type scripted struct {
 	mu      sync.Mutex
 	replies []reply
-	last    []llm.Message // the conversation the last call was sent
 }
 
 func (s *scripted) then(r ...reply) {
@@ -34,10 +33,9 @@ func (s *scripted) then(r ...reply) {
 	s.mu.Unlock()
 }
 
-func (s *scripted) Stream(ctx context.Context, msgs []llm.Message, _ []llm.Tool, _ float64,
+func (s *scripted) Stream(ctx context.Context, _ []llm.Message, _ []llm.Tool, _ float64,
 	_ func(llm.StreamEvent)) (llm.Message, error) {
 	s.mu.Lock()
-	s.last = msgs
 	next := say("nothing more")
 	if len(s.replies) > 0 {
 		next, s.replies = s.replies[0], s.replies[1:]

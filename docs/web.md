@@ -532,14 +532,14 @@ kept. Untracked files the check leaves, such as `coverage.out` when not ignored,
 changes and keep the worktree. A blocked merge sets `mergePending`, and "Retry merge" repeats
 it. Nothing is pushed.
 
-A ticket run's turn has a budget of 300 model rounds, 2 hours, 8 identical tool calls, and 60 rounds
-without progress ([turn budgets](security.md#turn-budgets)). A run the budget stops blocks its
-ticket with the model's wrap-up (what it did and what is left) or the budget status. A turn that
+A ticket run's turn has a budget of 300 model rounds, 2 hours, 8 identical tool calls, and 100
+rounds without progress ([turn budgets](security.md#turn-budgets)). A run the budget stops blocks
+its ticket with the model's wrap-up (what it did and what is left) or the budget status. A turn that
 ends with an empty answer and without `ticket_done` is not blocked: the daemon sends the run
 "Automatic continue (n of 5)" as a new message and the ticket stays `running`. After 5 such
-continues the next empty answer blocks the ticket, with steps to unblock and the run's last message.
-The count is per run and a reply does not reset it. Nothing else continues: an error, an interrupt,
-a stop, a budget stop and a planner run all end as before.
+continues the next empty answer blocks the ticket, with steps to unblock. The count is per run and a
+reply does not reset it. Nothing else continues: an error, an interrupt, a stop, a budget stop and a
+planner run do not continue.
 
 A blocked ticket keeps its run: typing into it moves the ticket back to `running`. Stopping
 the run blocks the ticket with "stopped by a person", deleting it with "the run was deleted",

@@ -15,10 +15,10 @@ const (
 
 	// A ticket run's turn: budget stops are not continued, so this is the run's ceiling until a
 	// person replies. The longest successful qwen run took 163 rounds and 29 minutes, and its
-	// longest stretch without an edit or a new command output 42 rounds.
+	// longest stretch without an edit 66 rounds (a run without bash has only edits for progress).
 	RunBudgetMaxModelRounds = 300
 	RunBudgetMaxDuration    = 2 * time.Hour
-	RunBudgetMaxIdleRounds  = 60
+	RunBudgetMaxIdleRounds  = 100
 )
 
 // digits matches the numbers in a command's output: timings, counts and dates.
