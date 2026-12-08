@@ -22,9 +22,15 @@ import (
 	"github.com/gigovich/aigem/internal/uisession"
 )
 
+// runTmp is the worktree directory a run keeps its temporary files in; every repository's
+// info/exclude ignores it, so the daemon's commit never takes them.
+const runTmp = ".aigem/tmp"
+
 const ticketRule = "Work in this worktree. Never install, deploy, restart or stop aigem or any other " +
-	"service: a person does that after the merge. When the work is complete, call ticket_done with a short " +
-	"Markdown summary. If you are stuck or need a decision, stop without calling it and make your last message " +
+	"service: a person does that after the merge. Do not use docker, podman or nerdctl. Do not use rm: it " +
+	"waits for a person. Put temporary files under " + runTmp + "/, which git ignores, and leave them there. " +
+	"When the work is complete, call ticket_done with a short Markdown summary. If you are stuck or need a " +
+	"decision, stop without calling it and make your last message " +
 	"only this, in Markdown:\n\n**Blocked:** <why, in one sentence>\n\n**To unblock:**\n" +
 	"1. <what the person must do or decide>\n2. <next step, if any>\n\n" +
 	"One short line per step, at most 5 steps. No logs, background or account of what you tried."
@@ -226,6 +232,9 @@ func (t *TicketRuns) prepare(ctx context.Context, id string, pl ticketPlace) (fu
 		return nil, refuse("%s is not a git checkout", pl.repo)
 	case pl.main == "":
 		return nil, refuse("%s has no main or master branch", pl.repo)
+	}
+	if err := gitx.Exclude(ctx, pl.repo, "/"+runTmp+"/"); err != nil {
+		return nil, err
 	}
 	branch, dir := gitx.BranchExists(ctx, pl.repo, pl.branch), pathExists(pl.worktree)
 	switch {

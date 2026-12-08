@@ -1056,3 +1056,16 @@ func TestASubticketRunReadsItsParentAndSiblings(t *testing.T) {
 		}
 	}
 }
+
+func TestARunsTemporaryDirectoryIsIgnoredInItsWorktree(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("x")
+	f.start(id)
+	out, err := exec.Command("git", "-C", f.worktree(id), "check-ignore", runTmp+"/debug.test.ts").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s is not ignored in the worktree: %s %v", runTmp, out, err)
+	}
+	if !strings.Contains(ticketRule, runTmp+"/") || !strings.Contains(ticketRule, "docker") {
+		t.Errorf("the ticket rule does not name %s or docker", runTmp)
+	}
+}

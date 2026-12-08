@@ -334,8 +334,9 @@ func (g serviceGuard) Run(ctx context.Context, args json.RawMessage) (string, er
 	}
 	if json.Unmarshal(args, &a) == nil && tools.ServiceBash(a.Cmd) {
 		return "", errors.New("refused: an autonomous run may not install, deploy, restart or stop " +
-			"aigem or any other service; a person does that after the merge. Leave it out and say so " +
-			"in your summary")
+			"aigem or any other service, nor run docker, podman or nerdctl (they act as root and leave " +
+			"files nobody can delete); a person does that. Use the tools on PATH instead, or leave it out " +
+			"and say so in your summary")
 	}
 	return g.Tool.Run(ctx, args)
 }

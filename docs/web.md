@@ -487,13 +487,20 @@ reused, so a ticket blocked by a restart continues where it stopped. The daemon 
 `/.aigem/worktrees/` to the repository's `info/exclude` once. The run's first message is the
 ticket, the discussion, its attachments and the rule: call `ticket_done` with a short Markdown
 summary when the work is complete, and never install, deploy, restart or stop aigem or any
-other service. A subticket's run also reads the plan it is part of: the parent's text and
-discussion, including the planner's summary, and its sibling subtickets with their status.
+other service. It also says not to use docker, podman or nerdctl, and not to use `rm`: an `rm`
+is a destructive command that waits for a person's approval, even in an autonomous run. Temporary
+files go under `.aigem/tmp/` in the worktree and stay there. The daemon adds `/.aigem/tmp/` to
+the repository's `info/exclude`, so they are never committed or merged. A subticket's run also
+reads the plan it is part of: the parent's text and discussion, including the planner's summary,
+and its sibling subtickets with their status.
 
 An autonomous run's `bash` refuses a command that names `systemctl`, `pkill`, `killall`,
-`launchctl`, `make install`, `go install` or `go/bin/aigem`. The check reads words:
-it stops a run that follows a deploy recipe, not one that hides the command, for example in a
-script it writes or by killing a process id.
+`launchctl`, `make install`, `go install`, `docker`, `podman`, `nerdctl` or `go/bin/aigem`.
+A container engine is refused because it acts as root: a run that used docker left files in its
+worktree that the daemon could not delete. The check reads words: it stops a run that follows a
+recipe, not one that hides the command, for example in a script it writes or by killing a
+process id. It also refuses harmless commands that name these words, such as
+`grep -rn docker .` or `rg "make install" Makefile`; a run can use its `grep` tool instead.
 
 The first message of a ticket run and of a planner run lists every attachment of the ticket,
 and of its parent for a subticket, by name, type and size. When the run's model has
