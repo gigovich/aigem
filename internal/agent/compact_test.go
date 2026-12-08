@@ -482,7 +482,8 @@ func TestAReadThatALaterReadCoversIsDroppedEveryRound(t *testing.T) {
 		call("r6", "read_file", `{"path":"b.go","offset":1,"limit":40}`),
 		toolRes("r6", "read_file", strings.Repeat("    1| b.go lines 1-40\n", 50)),
 		call("r7", "read_file", `{"path":"b.go"}`),
-		toolRes("r7", "read_file", "    1| b.go\n\n... [lines 1-20 of 900. To read on, call read_file with offset=21.]"),
+		toolRes("r7", "read_file", "    1| b.go\n\n... [lines 1-20 of 900. To read on, call read_file "+
+			"with offset=21.]"),
 		call("r8", "read_file", `{"path":"b.go","offset":50,"limit":10}`),
 		toolRes("r8", "read_file", "error: no such file"),
 	}
