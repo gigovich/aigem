@@ -976,3 +976,60 @@ func TestOnlyANewCommandOutputOrAWorkingEditCountsAsProgress(t *testing.T) {
 		t.Fatalf("answer = %q, %v, stopped %q after %d calls", ans, err, stopped, fc.calls)
 	}
 }
+
+// cutOffClient returns a tool call whose arguments the token cap cut off, then records the
+// conversation it is sent next.
+type cutOffClient struct {
+	calls int
+	next  []llm.Message
+}
+
+func (c *cutOffClient) Stream(_ context.Context, msgs []llm.Message, toolDefs []llm.Tool,
+	_ float64, _ func(llm.StreamEvent)) (llm.Message, error) {
+	if c.calls++; c.calls == 1 {
+		return llm.Message{Role: llm.RoleAssistant, FinishReason: "length", ToolCalls: []llm.ToolCall{{
+			ID: "1", Type: "function", Function: llm.FunctionCall{Name: "list_dir", Arguments: `{"path": "./a`},
+		}}}, nil
+	}
+	c.next = msgs
+	return llm.Message{Role: llm.RoleAssistant, Content: "done"}, nil
+}
+
+func TestACutOffToolCallIsNotRunAndLeavesValidHistory(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &cutOffClient{}
+	if _, err := New(fc, reg, 0.3, nil, "").Run(context.Background(), "go", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	var result string
+	for _, m := range fc.next {
+		for _, tc := range m.ToolCalls {
+			if !json.Valid([]byte(tc.Function.Arguments)) {
+				t.Fatalf("invalid arguments sent back to the model: %q", tc.Function.Arguments)
+			}
+		}
+		if m.Role == llm.RoleTool {
+			result = m.Content
+		}
+	}
+	if !strings.Contains(result, "not valid JSON") {
+		t.Fatalf("the model was not told its call was cut off: %q", result)
+	}
+}
+
+func TestAResumedSessionDropsCutOffArguments(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(&cutOffClient{}, reg, 0.3, nil, "")
+	ag.SetMessages([]llm.Message{{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{
+		ID: "1", Type: "function", Function: llm.FunctionCall{Name: "bash", Arguments: `{"cmd": "go te`},
+	}}}})
+	if got := ag.Messages()[1].ToolCalls[0].Function.Arguments; got != "{}" {
+		t.Fatalf("cut-off arguments kept on resume: %q", got)
+	}
+}

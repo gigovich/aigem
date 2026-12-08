@@ -265,7 +265,10 @@ func (a *Agent) SetMessages(msgs []llm.Message) {
 	if len(msgs) > 0 && msgs[0].Role == llm.RoleSystem {
 		msgs = msgs[1:]
 	}
-	a.messages = append([]llm.Message{sys}, msgs...)
+	a.messages = []llm.Message{sys}
+	for _, m := range msgs {
+		a.messages = append(a.messages, withValidArgs(m))
+	}
 }
 
 // SetSystem replaces the system prompt (messages[0]) in place, e.g. when /new
@@ -458,7 +461,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			return "", err
 		}
 		overflowed = false
-		a.messages = append(a.messages, assistant)
+		a.messages = append(a.messages, withValidArgs(assistant))
 		a.reportUsage(ev)
 
 		if assistant.FinishReason == "repetition" {
@@ -960,9 +963,32 @@ func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall, refs []T
 	return results
 }
 
+// withValidArgs empties the arguments a token cap cut off: the server rejects a history holding
+// invalid JSON, so the call would fail every later request of the turn.
+func withValidArgs(m llm.Message) llm.Message {
+	m.ToolCalls = slices.Clone(m.ToolCalls)
+	for i, tc := range m.ToolCalls {
+		if tc.Function.Arguments != "" && !json.Valid([]byte(tc.Function.Arguments)) {
+			m.ToolCalls[i].Function.Arguments = "{}"
+		}
+	}
+	return m
+}
+
 func (a *Agent) runToolCall(ctx context.Context, tc llm.ToolCall, callID string, ev Events) string {
 	name := tc.Function.Name
 	rawArgs := json.RawMessage(tc.Function.Arguments)
+	if len(rawArgs) > 0 && !json.Valid(rawArgs) {
+		err := fmt.Errorf("the arguments of this %s call are not valid JSON, most likely cut off at the "+
+			"response token cap, so it was not run; make the call shorter", name)
+		if name != TaskToolName && ev.OnToolStart != nil {
+			ev.OnToolStart(callID, name, nil)
+			if ev.OnToolEnd != nil {
+				ev.OnToolEnd(callID, name, "", err)
+			}
+		}
+		return "error: " + err.Error()
+	}
 	if name != TaskToolName && ev.OnToolStart != nil {
 		ev.OnToolStart(callID, name, rawArgs)
 	}
