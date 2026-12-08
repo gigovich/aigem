@@ -535,3 +535,25 @@ func TestTheHardTrimCutsTheGoalOnlyWhenNothingElseIsLeft(t *testing.T) {
 		t.Fatal("the goal must still be cut when it is the only large message")
 	}
 }
+
+func TestAnEvictionGoesDeepSoItIsRare(t *testing.T) {
+	msgs := []llm.Message{usr("goal")}
+	for i := range 10 {
+		id := fmt.Sprint("l", i)
+		msgs = append(msgs, call(id, "list_dir", fmt.Sprintf(`{"path":"%d"}`, i)),
+			toolRes(id, "list_dir", strings.Repeat("x", 4000)))
+	}
+	ag := newCompactAgent(t, &fakeClient{})
+	ag.SetMessages(msgs)
+	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 22000, EvictAtPct: 65, KeepTurns: 2, KeepTools: 8})
+	ag.maybeCompact(context.Background(), Events{})
+	evicted := 0
+	for _, m := range ag.Messages() {
+		if m.Role == llm.RoleTool && strings.HasPrefix(m.Content, "[output elided") {
+			evicted++
+		}
+	}
+	if evicted != 9 {
+		t.Fatalf("evicted %d of 10 tool results, want all but the newest", evicted)
+	}
+}

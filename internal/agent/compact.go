@@ -517,6 +517,11 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		// Protect the recent verbatim tail: only evict results before the boundary.
 		boundary := safeBoundary(a.messages, cfg.KeepTurns)
 		newMsgs, freed := evictToolResults(a.messages, cfg.KeepTools, boundary)
+		// Each eviction makes the server read the whole prompt again (about 50 s on a local qwen),
+		// so it goes on past the recent tool results, all but the newest, until the next one is far off.
+		if (used-freed*2/5)*100/cfg.CtxSize > cfg.EvictAtPct-evictDepthPct {
+			newMsgs, freed = evictToolResults(a.messages, 1, boundary)
+		}
 		if freed > 0 {
 			a.messages = newMsgs
 			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output", freed*2/5))
@@ -524,6 +529,9 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		}
 	}
 }
+
+// evictDepthPct is how far below EvictAtPct an eviction tries to bring the context.
+const evictDepthPct = 15
 
 // fitContext is the hard backstop that guarantees the next request fits the
 // model context window. maybeCompact's cascade protects a recent
