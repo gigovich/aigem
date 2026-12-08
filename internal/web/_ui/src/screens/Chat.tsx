@@ -524,58 +524,60 @@ function SessionRow({
     <li
       className={`border-l-2 ${active ? 'border-l-primary bg-s0' : 'border-l-transparent'} hover:bg-s0`}
     >
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-current={active ? 'true' : undefined}
-        className="w-full py-1.75 pr-2.5 pl-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-      >
-        <span className="flex items-center gap-1.75">
-          <StatusChip status={status} compact />
-          <span
-            className="min-w-0 overflow-hidden text-[0.8125rem] text-ellipsis whitespace-nowrap"
-            style={{
-              color: active ? 'var(--fg)' : 'var(--fg-muted)',
-              fontWeight: active ? 500 : 400,
-            }}
-          >
-            {run.title || 'Untitled session'}
-          </span>
-          {run.waiting && (
-            <span className="flex-none rounded-[0.1875rem] border border-attention px-1 font-mono text-[0.625rem] text-attention">
-              wait
-            </span>
-          )}
-          {!run.live && (
-            <span className="ml-auto flex-none rounded-[0.1875rem] border border-line-strong px-1 font-mono text-[0.625rem] text-fg-subtle">
-              closed
-            </span>
-          )}
-        </span>
-        <span className="mt-0.5 flex items-baseline gap-2 font-mono text-[0.6875rem] text-fg-subtle">
-          <span>{run.mode}</span>
-          <span className="ml-auto">{ago(run.updated)}</span>
-        </span>
-      </button>
-      <div className="flex justify-end px-2.5 pb-1">
+      <div className="min-w-0 py-1.75 pr-2.5 pl-3">
         <button
           type="button"
-          onClick={onRemove}
-          aria-label={`Delete ${run.title || run.id}`}
-          title="Delete session"
-          className="grid size-5 place-items-center rounded-[0.25rem] text-fg-subtle hover:bg-s0 hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+          onClick={onOpen}
+          aria-current={active ? 'true' : undefined}
+          className="block w-full min-w-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            className="size-3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          >
-            <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.75 6.5v4.5M9.25 6.5v4.5" />
-          </svg>
+          <span className="flex min-w-0 items-center gap-1.75">
+            <StatusChip status={status} compact />
+            <span
+              className="min-w-0 flex-1 overflow-hidden text-[0.8125rem] text-ellipsis whitespace-nowrap"
+              style={{
+                color: active ? 'var(--fg)' : 'var(--fg-muted)',
+                fontWeight: active ? 500 : 400,
+              }}
+            >
+              {run.title || 'Untitled session'}
+            </span>
+          </span>
         </button>
+        <div className="mt-0.5 flex min-w-0 items-center gap-2 font-mono text-[0.6875rem] text-fg-subtle">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
+            {run.waiting && (
+              <span className="flex-none rounded-[0.1875rem] border border-attention px-1 font-mono text-[0.625rem] text-attention">
+                wait
+              </span>
+            )}
+            {!run.live && (
+              <span className="flex-none rounded-[0.1875rem] border border-line-strong px-1 font-mono text-[0.625rem] text-fg-subtle">
+                closed
+              </span>
+            )}
+            <span className="min-w-0 truncate">{run.mode}</span>
+            <span className="flex-none">{ago(run.updated)}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Delete ${run.title || run.id}`}
+            title="Delete session"
+            className="grid size-5 flex-none place-items-center rounded-[0.25rem] text-fg-subtle hover:bg-s0 hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className="size-3.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+            >
+              <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.75 6.5v4.5M9.25 6.5v4.5" />
+            </svg>
+          </button>
+        </div>
       </div>
     </li>
   )
