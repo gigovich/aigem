@@ -87,7 +87,7 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
     }
   }
 
-  const [blob, setBlob] = useState<number | null>(null)
+  const [blob, setBlob] = useState<{ seq: number; bash: boolean } | null>(null)
   const [filter, setFilter] = useState('')
   const [all, setAll] = useState(false)
   const scoped = all || !hasProjects ? runs : inProject(runs, project)
@@ -383,7 +383,12 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
                   </div>
                 </div>
               ) : (
-                <EventStream rows={rows} label="Transcript" live={null} onOpenBlob={setBlob} />
+                <EventStream
+                  rows={rows}
+                  label="Transcript"
+                  live={null}
+                  onOpenBlob={(seq, bash) => setBlob({ seq, bash })}
+                />
               )}
 
               {/* The region is permanent and only the card inside it appears:
@@ -491,7 +496,7 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
         </div>
       )}
       {blob !== null && runId && (
-        <BlobDialog runId={runId} seq={blob} onClose={() => setBlob(null)} />
+        <BlobDialog runId={runId} seq={blob.seq} bash={blob.bash} onClose={() => setBlob(null)} />
       )}
     </div>
   )

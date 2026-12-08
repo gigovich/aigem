@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ansiNodes } from '@/lib/ansi'
 import type { EventRow } from '@/state/eventrow'
 import { Markdown } from './Markdown'
 import { LiveDot } from './StatusChip'
@@ -35,7 +36,7 @@ const ToolText = memo(function ToolText({
   onOpenBlob,
 }: {
   row: EventRow
-  onOpenBlob?: (seq: number) => void
+  onOpenBlob?: (seq: number, bash: boolean) => void
 }) {
   const body = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -70,7 +71,7 @@ const ToolText = memo(function ToolText({
           maxHeight: open ? undefined : `calc(${PREVIEW_LINES} * 1.5em)`,
         }}
       >
-        {r.text}
+        {r.ansi ? ansiNodes(r.text) : r.text}
       </div>
       <div className="flex flex-wrap items-baseline gap-2">
         {overflows && (
@@ -87,7 +88,7 @@ const ToolText = memo(function ToolText({
         {r.blob !== undefined && onOpenBlob && (
           <button
             type="button"
-            onClick={() => onOpenBlob(r.blob ?? 0)}
+            onClick={() => onOpenBlob(r.blob ?? 0, !!r.ansi)}
             aria-label={`Show all output of ${line || 'the tool'} at ${r.time}`}
             className="font-mono text-[0.6875rem] text-primary hover:underline"
           >
@@ -107,7 +108,7 @@ type Props = {
   live?: { time: string; text: string } | null
   label: string
   /** Open the whole body of a tool result whose timeline form was trimmed. */
-  onOpenBlob?: (seq: number) => void
+  onOpenBlob?: (seq: number, bash: boolean) => void
 }
 
 const Row = memo(function Row({
@@ -115,7 +116,7 @@ const Row = memo(function Row({
   onOpenBlob,
 }: {
   row: EventRow
-  onOpenBlob?: (seq: number) => void
+  onOpenBlob?: (seq: number, bash: boolean) => void
 }) {
   return (
     <div

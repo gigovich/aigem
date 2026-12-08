@@ -125,11 +125,14 @@ test('show all is offered only when the daemon kept a body', () => {
     toolEnd(1, { text: 'one\ntwo', bytes: 9000, blob: true }),
     toolEnd(2, { text: 'three', bytes: 9000 }),
   ])
-  const opened: number[] = []
-  render(<EventStream rows={rows} label="Run" onOpenBlob={(seq) => opened.push(seq)} />)
+  const opened: Array<[number, boolean]> = []
+  render(<EventStream rows={rows} label="Run" onOpenBlob={(seq, bash) => opened.push([seq, bash])} />)
   const all = screen.getAllByRole('button', { name: /Show all output/ })
   expect(all).toHaveLength(1)
   expect(all[0]).toHaveAttribute('aria-label', expect.stringContaining('bash'))
+  all[0]!.click()
+  // The dialog is told the row was bash, so it can draw the codes it stored.
+  expect(opened).toEqual([[1, true]])
 })
 
 // The small label at the end of a row is a fact of its own - how many images,
@@ -147,4 +150,103 @@ test('rows that are not tool rows keep their label', () => {
   for (const label of ['2 images', 'code-writer', '1,200 tok', '2 items', 'by tab w1kz']) {
     expect(screen.getByText(label)).toBeInTheDocument()
   }
+})
+
+// The screenshot's own lines: a Vitest run whose output the daemon captured
+// with its terminal codes intact. The codes are drawn, not shown - the visible
+// text is what the run printed, and the styling sits on the fragments the
+// codes surround.
+const ESC = '\x1b'
+
+test('a bash result draws its colour codes instead of showing them', () => {
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, { text: `${ESC}[32m✓${ESC}[39m ${ESC}[2m47 tests${ESC}[22m` }),
+  ])
+  const { container } = render(<EventStream rows={rows} label="Run" />)
+  const box = container.querySelector('.whitespace-pre-wrap')!
+  // The codes are gone from what a person reads...
+  expect(box.textContent).toBe('bash\n✓ 47 tests')
+  // ...and the fragments carry the styling the codes asked for. The plain
+  // space between them is a text node, not a span.
+  const [check, tests] = box.querySelectorAll('span')
+  expect(check?.textContent).toBe('✓')
+  expect(check?.style.color).toBe('var(--success)')
+  expect(tests?.textContent).toBe('47 tests')
+  expect(tests?.style.opacity).toBe('0.65')
+  // The reset closed the dim, so nothing after it keeps it.
+  expect(box.textContent).not.toContain('[32m')
+})
+
+test('a failed result draws the red bold error name and the dimmed detail', () => {
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, {
+      error: 'exit 1',
+      text: `${ESC}[31m${ESC}[1mTestingLibraryElementError${ESC}[22m: Unable to find an accessible element`,
+    }),
+  ])
+  const { container } = render(<EventStream rows={rows} label="Run" />)
+  const box = container.querySelector('.whitespace-pre-wrap')!
+  expect(box.textContent).toBe('bash\nexit 1\nTestingLibraryElementError: Unable to find an accessible element')
+  const name = box.querySelector('span')!
+  expect(name.textContent).toBe('TestingLibraryElementError')
+  expect(name.style.color).toBe('var(--danger)')
+  expect(name.style.fontWeight).toBe('700')
+  // 22 clears bold only; the colour stays until 39 or a full reset.
+  expect(name.style.opacity).toBe('')
+})
+
+test('style state carries across the lines of one result but not between results', () => {
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, { text: `${ESC}[32mline one\nline two${ESC}[0m` }),
+    toolEnd(2, { text: 'plain second result' }),
+  ])
+  const { container } = render(<EventStream rows={rows} label="Run" />)
+  const boxes = container.querySelectorAll('.whitespace-pre-wrap')
+  // The colour opened before the newline is still open after it.
+  const spans = boxes[0]!.querySelectorAll('span')
+  expect(spans[0]?.textContent).toBe('line one\nline two')
+  expect(spans[0]?.style.color).toBe('var(--success)')
+  // The second result starts plain: state does not leak between results.
+  expect(boxes[1]!.querySelectorAll('span')).toHaveLength(0)
+  expect(boxes[1]!.textContent).toBe('bash\nplain second result')
+})
+
+test('a multiline coloured result still opens and closes like any other', async () => {
+  const user = userEvent.setup()
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, { text: `${ESC}[31mFAIL${ESC}[39m ${'x'.repeat(60)}\nmore\nand more\nand yet more` }),
+  ])
+  render(<EventStream rows={rows} label="Run" />)
+  const button = screen.getByRole('button', { name: 'show more' })
+  await user.click(button)
+  expect(button).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('FAIL')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'show less' }))
+  expect(button).toHaveAttribute('aria-expanded', 'false')
+})
+
+// A literal `[32m` without its ESC is what a command that echoes its own codes
+// prints, and re-interpreting it would show styling the run never asked for.
+// HTML-like text stays text: React escapes it, and nothing here changes that.
+test('codes without ESC and markup-like output stay literal text', () => {
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, { text: '[32mliteral[39m and <b>markup</b> and \t tab' }),
+  ])
+  const { container } = render(<EventStream rows={rows} label="Run" />)
+  const box = container.querySelector('.whitespace-pre-wrap')!
+  expect(box.textContent).toBe('bash\n[32mliteral[39m and <b>markup</b> and \t tab')
+  expect(box.querySelectorAll('span')).toHaveLength(0)
+  expect(box.querySelector('b')).toBeNull()
+})
+
+// Only bash results are interpreted: another tool's output that happens to
+// carry the same bytes is shown as it was captured.
+test('another tool result is not interpreted', () => {
+  const { rows } = applyAll(emptyRun(), [
+    toolEnd(1, { name: 'grep', text: `${ESC}[32mgreen?${ESC}[39m` }),
+  ])
+  const { container } = render(<EventStream rows={rows} label="Run" />)
+  const box = container.querySelector('.whitespace-pre-wrap')!
+  expect(box.textContent).toBe(`grep\n${ESC}[32mgreen?${ESC}[39m`)
+  expect(box.querySelectorAll('span')).toHaveLength(0)
 })
