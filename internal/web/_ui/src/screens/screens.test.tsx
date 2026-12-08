@@ -429,7 +429,7 @@ test('the agent tree can be selected from the keyboard', async () => {
   expect(options[1]).toHaveAttribute('aria-selected', 'false')
 
   await user.keyboard('{Enter}')
-  expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true')
+  expect(within(tree).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true')
 })
 
 // The diff's sign is the content, so it needs a word - but not on the four

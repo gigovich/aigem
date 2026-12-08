@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { mountApp, RUN } from '@/test/harness'
@@ -17,6 +17,8 @@ const item = (label: string, hint = '', group: PaletteItem['group'] = 'Navigate'
   group,
   run: vi.fn(),
 })
+
+const commands = () => within(screen.getByRole('listbox', { name: 'Commands' })).queryAllByRole('option')
 
 // Subsequence rather than substring is what makes a palette worth having:
 // "nsn" has to find "New session".
@@ -63,7 +65,7 @@ test('opens on the shortcut, filters, and runs the highlighted command', async (
   expect(palette).toBeInTheDocument()
 
   await user.keyboard('activity')
-  const options = screen.getAllByRole('option')
+  const options = commands()
   expect(options).toHaveLength(1)
   expect(options[0]).toHaveTextContent('Activity feed')
 
@@ -77,16 +79,16 @@ test('the arrows move the highlight, and Escape closes it', async () => {
 
   await user.keyboard('{Control>}k{/Control}')
   await screen.findByRole('dialog', { name: 'Command palette' })
-  const first = screen.getAllByRole('option')[0]
+  const first = commands()[0]
   expect(first).toHaveAttribute('aria-selected', 'true')
 
   await user.keyboard('{ArrowDown}')
-  expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'false')
+  expect(commands()[1]).toHaveAttribute('aria-selected', 'true')
+  expect(commands()[0]).toHaveAttribute('aria-selected', 'false')
 
   // The highlight never runs off either end.
   await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
-  expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true')
+  expect(commands()[0]).toHaveAttribute('aria-selected', 'true')
 
   await user.keyboard('{Escape}')
   await waitFor(() =>
@@ -103,7 +105,7 @@ test('says so when nothing matches', async () => {
   await user.keyboard('zzzzzz')
 
   expect(screen.getByText('No matching command.')).toBeInTheDocument()
-  expect(screen.queryAllByRole('option')).toHaveLength(0)
+  expect(commands()).toHaveLength(0)
 })
 
 // The palette must not offer what this daemon cannot do: a command that
@@ -114,7 +116,7 @@ test('offers only what the feature map allows', async () => {
 
   await user.keyboard('{Control>}k{/Control}')
   await screen.findByRole('dialog', { name: 'Command palette' })
-  const labels = screen.getAllByRole('option').map((o) => o.textContent ?? '')
+  const labels = commands().map((o) => o.textContent ?? '')
 
   expect(labels.some((l) => l.includes('New session'))).toBe(true)
   expect(labels.some((l) => l.includes('Activity feed'))).toBe(false)
@@ -131,7 +133,7 @@ test('lists the daemon catalogue without doubling the slash', async () => {
 
   await user.keyboard('{Control>}k{/Control}')
   await screen.findByRole('dialog', { name: 'Command palette' })
-  const labels = screen.getAllByRole('option').map((o) => o.textContent ?? '')
+  const labels = commands().map((o) => o.textContent ?? '')
 
   expect(labels.some((l) => l.includes('/new'))).toBe(true)
   expect(labels.some((l) => l.includes('//new'))).toBe(false)
@@ -168,7 +170,7 @@ test('leaves out the catalogue entries the page cannot carry out', async () => {
 
   await user.keyboard('{Control>}k{/Control}')
   await screen.findByRole('dialog', { name: 'Command palette' })
-  const labels = screen.getAllByRole('option').map((o) => o.textContent ?? '')
+  const labels = commands().map((o) => o.textContent ?? '')
 
   expect(labels.some((l) => l.includes('/compact'))).toBe(true)
   expect(labels.some((l) => l.includes('/agents'))).toBe(false)

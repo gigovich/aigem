@@ -414,8 +414,9 @@ worktrees, stay where they are.
 
 ## Project settings
 
-The gear on a sidebar row opens `/settings/{id}`, one page per project, and so does the
-"Project settings" entry in the command palette for the selected project. It renames the
+The sidebar picks the project with a select above the Tickets row; `+` beside it adds a
+project. The gear beside the select opens `/settings/{id}` of the selected project, one page
+per project, and so does the "Project settings" entry in the command palette for the selected project. It renames the
 project, sets its ticket dispatch controls, and removes it.
 
 The Trust section shows every hook and MCP server definition in full, so a person approves
@@ -482,8 +483,15 @@ new branch `aigem/<TCK-n>` from `main` (or `master`) in the ticket's repository,
 autonomous run whose tools are rooted there. A worktree and branch an earlier run left are
 reused, so a ticket blocked by a restart continues where it stopped. The daemon adds
 `/.aigem/worktrees/` to the repository's `info/exclude` once. The run's first message is the
-ticket, the discussion and the rule: call `ticket_done` with a summary when the work is
-complete.
+ticket, the discussion, its attachments and the rule: call `ticket_done` with a summary when
+the work is complete.
+
+The first message of a ticket run and of a planner run lists every attachment of the ticket,
+and of its parent for a subticket, by name, type and size. When the run's model has
+`"vision": true` in `models.json`, the PNG and JPEG images among them are sent with that
+message as images: at most 4, each at most 2 MiB; the list says which ones were shown.
+Other files are only listed; a run cannot open them. The journal records only how many
+images a message carried. Compaction keeps a note of them, not the images.
 
 "Run" on a ticket whose last run is still live closes that run first, without a comment, and
 starts a new one that reads the ticket and its discussion, so a ticket never has two live runs

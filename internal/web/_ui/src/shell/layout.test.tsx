@@ -247,7 +247,7 @@ test('Tab stays inside the open drawer', async () => {
 
   buttons[buttons.length - 1]!.focus()
   await user.tab()
-  expect(document.activeElement).toBe(buttons[0])
+  expect(document.activeElement).toBe(within(nav).getByRole('combobox', { name: 'Project' }))
 
   await user.tab({ shift: true })
   expect(document.activeElement).toBe(buttons[buttons.length - 1])
