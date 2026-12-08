@@ -33,8 +33,8 @@ of the other subtickets. You cannot change code.
    Use bullet lists, not long paragraphs, and backticks for files, functions and commands.
 4. Link subtickets with dependencies when one needs another's result.
 5. Before plan_done, check the subtickets: every point of this ticket is covered by exactly one,
-   nothing overlaps, the order works, and each one can be understood alone. Read with get_ticket
-   only drafts from an earlier plan. Fix a body with update_subticket.
+   nothing overlaps, the order works, and each one can be understood alone. Use get_ticket
+   only for drafts from an earlier plan. Fix a body with update_subticket.
 6. Never plan a deploy, an install or a restart of aigem or any service: a person does that.
 
 Then call plan_done with a short Markdown summary: one bullet per subticket.`

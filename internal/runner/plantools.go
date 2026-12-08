@@ -125,7 +125,7 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 		&planTool{"create_subticket", "Create a subticket of the ticket you plan. repo is one of the " +
 			`project's repositories, "" for the project directory; dependsOn lists the tickets it waits for.`,
 			`{"type":"object","properties":{"repo":{"type":"string"},"title":{"type":"string"},` +
-				`"body":{"type":"string"},"dependsOn":` + depsSchema + `},"required":["title"]}`,
+				`"body":{"type":"string"},"dependsOn":` + depsSchema + `},"required":["title","body"]}`,
 			func(ctx context.Context, args json.RawMessage) (string, error) {
 				var in struct {
 					Repo      string   `json:"repo"`
