@@ -315,6 +315,9 @@ func mergeModelInfo(base, override ModelInfo) ModelInfo {
 	if override.Reasoning {
 		base.Reasoning = true
 	}
+	if override.Vision {
+		base.Vision = true
+	}
 	if override.Temperature != nil {
 		base.Temperature = override.Temperature
 	}

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -247,5 +248,55 @@ func TestAttachmentMIMEIsSniffedNotClaimed(t *testing.T) {
 	}
 	if !strings.HasPrefix(meta[1].MIME, "image/png") {
 		t.Errorf("real.png sniffed as %q", meta[1].MIME)
+	}
+}
+
+func TestARunListsItsTicketsAndParentsFilesAndSeesTheirImages(t *testing.T) {
+	ts, _ := newTestTickets(t, t.TempDir())
+	tr := NewTicketRuns(TicketRunsConfig{Tickets: ts, Vision: func(ref string) bool { return ref == "mx/eyes" }})
+	parent := mustCreate(t, ts, NewTicket{Title: "goal"})
+	kid := mustCreate(t, ts, NewTicket{Title: "kid", Parent: parent.ID})
+	png := func(n int) []byte { return append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, n)...) }
+	add := func(id string, files ...NewAttachment) {
+		if _, err := ts.AddAttachment("PRJ-1", id, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(kid.ID, NewAttachment{Name: "shot.png", Data: png(8)}, NewAttachment{Name: "notes.txt", Data: []byte("hi")},
+		NewAttachment{Name: "huge.png", Data: png(maxRunImageBytes)})
+	add(parent.ID, NewAttachment{Name: "a.png", Data: png(1)}, NewAttachment{Name: "b.png", Data: png(2)},
+		NewAttachment{Name: "c.png", Data: png(3)}, NewAttachment{Name: "d.png", Data: png(4)})
+	tk, err := ts.Get("PRJ-1", kid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, images := tr.attached("PRJ-1", tk.Ticket, "mx/eyes")
+	if len(files) != 7 || len(images) != maxRunImages {
+		t.Fatalf("files = %d, images = %d; want 7 files and %d images", len(files), len(images), maxRunImages)
+	}
+	if images[0].MediaType != "image/png" || images[0].Data != base64.StdEncoding.EncodeToString(png(8)) {
+		t.Errorf("first image = %+v, want shot.png", images[0])
+	}
+	text := ticketText(tk.Ticket, files)
+	for _, want := range []string{
+		"- shot.png (image/png, 16 bytes): shown to you as an image in this message\n",
+		"- notes.txt (text/plain; charset=utf-8, 2 bytes): not shown to you\n",
+		"- huge.png (image/png, 2097160 bytes): not shown to you\n",
+		"- a.png (image/png, 9 bytes, from parent " + parent.ID + "): shown to you",
+		"- d.png (image/png, 12 bytes, from parent " + parent.ID + "): not shown to you\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the ticket text lacks %q:\n%s", want, text)
+		}
+	}
+
+	files, images = tr.attached("PRJ-1", tk.Ticket, "mx/blind")
+	if len(files) != 7 || images != nil || strings.Contains(ticketText(tk.Ticket, files), "shown to you as") {
+		t.Errorf("a model without vision got %d images or a shown file", len(images))
+	}
+	if !strings.Contains(ticketText(Ticket{ID: "TCK-9"}, nil), "TCK-9") ||
+		strings.Contains(ticketText(Ticket{ID: "TCK-9"}, nil), "Attachments") {
+		t.Error("a ticket without files has an attachments section")
 	}
 }

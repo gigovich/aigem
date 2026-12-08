@@ -25,6 +25,8 @@ type ModelInfo struct {
 	ContextWindow int    `json:"context_window,omitempty"`
 	MaxTokens     int    `json:"max_tokens,omitempty"`
 	Reasoning     bool   `json:"reasoning,omitempty"`
+	// Vision marks a model that reads images; ticket runs attach a ticket's images only then.
+	Vision bool `json:"vision,omitempty"`
 	// Temperature pins the sampling temperature for models whose API rejects
 	// any other value (e.g. kimi-for-coding only accepts 1). When set it
 	// overrides whatever the caller asks for. Settable via models.json.

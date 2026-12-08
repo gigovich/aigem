@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"github.com/gigovich/aigem/internal/agent"
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
+	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/tools"
 	"github.com/gigovich/aigem/internal/uisession"
 )
@@ -55,6 +57,8 @@ type TicketRunsConfig struct {
 	// Model is the model a run of role (config.RolePlanner, config.RoleImplementer) opens;
 	// empty, or a nil Model, takes the daemon's default.
 	Model func(role string) string
+	// Vision reports whether the model a run opened (a "provider/id" ref) reads images.
+	Vision func(ref string) bool
 }
 
 // TicketRuns drives tickets with autonomous runs: a worktree per ticket, a run inside it, and
@@ -66,6 +70,7 @@ type TicketRuns struct {
 	finished func(string, TicketView, string)
 	planned  func(string, TicketView, string)
 	model    func(string) string
+	vision   func(string) bool
 
 	mu    sync.Mutex
 	byRun map[string]*ticketRun
@@ -103,7 +108,7 @@ type ticketPlace struct{ dir, repo, main, worktree, branch string }
 func NewTicketRuns(cfg TicketRunsConfig) *TicketRuns {
 	t := &TicketRuns{
 		runs: cfg.Runs, tickets: cfg.Tickets, projects: cfg.Projects, finished: cfg.Finished,
-		planned: cfg.Planned, model: cfg.Model,
+		planned: cfg.Planned, model: cfg.Model, vision: cfg.Vision,
 		byRun: map[string]*ticketRun{}, starting: map[string]bool{}, merging: map[string]*sync.Mutex{},
 	}
 	if t.finished == nil {
@@ -114,6 +119,9 @@ func NewTicketRuns(cfg TicketRunsConfig) *TicketRuns {
 	}
 	if t.model == nil {
 		t.model = func(string) string { return "" }
+	}
+	if t.vision == nil {
+		t.vision = func(string) bool { return false }
 	}
 	return t
 }
@@ -200,7 +208,9 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 	t.mu.Lock()
 	t.byRun[v.ID] = tr
 	t.mu.Unlock()
-	if err := t.runs.Apply(v.ID, RunOp{Op: OpSubmit, Text: ticketPrompt(tk.Ticket)}); err != nil {
+	files, images := t.attached(project, tk.Ticket, v.Model)
+	op := RunOp{Op: OpSubmit, Text: ticketPrompt(tk.Ticket, files), Images: images}
+	if err := t.runs.Apply(v.ID, op); err != nil {
 		t.finish(project, id, v.ID, TicketBlocked, "the ticket could not be sent to the run: "+err.Error(), false)
 	}
 	return t.runs.Get(v.ID)
@@ -695,10 +705,10 @@ func lastWords(ev uisession.Event) string {
 	return "the turn ended without ticket_done"
 }
 
-func ticketPrompt(tk Ticket) string { return ticketText(tk) + ticketRule }
+func ticketPrompt(tk Ticket, files []runFile) string { return ticketText(tk, files) + ticketRule }
 
-// ticketText is a ticket as a run reads it: its title, body and discussion.
-func ticketText(tk Ticket) string {
+// ticketText is a ticket as a run reads it: its title, body, discussion and attachments.
+func ticketText(tk Ticket, files []runFile) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s: %s\n\n", tk.ID, tk.Title)
 	if tk.Body != "" {
@@ -710,7 +720,71 @@ func ticketText(tk Ticket) string {
 			fmt.Fprintf(&b, "%s: %s\n\n", c.By, c.Text)
 		}
 	}
+	if len(files) > 0 {
+		b.WriteString("## Attachments\n\nA file not shown to you cannot be opened from here.\n\n")
+		for _, f := range files {
+			fmt.Fprintf(&b, "- %s (%s, %d bytes", f.Name, f.MIME, f.Size)
+			if f.ticket != tk.ID {
+				fmt.Fprintf(&b, ", from parent %s", f.ticket)
+			}
+			if f.shown {
+				b.WriteString("): shown to you as an image in this message\n")
+			} else {
+				b.WriteString("): not shown to you\n")
+			}
+		}
+		b.WriteString("\n")
+	}
 	return b.String()
+}
+
+// A run's first message shows at most maxRunImages images of at most maxRunImageBytes each, so a
+// ticket with many screenshots cannot fill the model's context.
+const (
+	maxRunImages     = 4
+	maxRunImageBytes = 2 << 20
+)
+
+// runFile is one attachment as a run's first message lists it.
+type runFile struct {
+	Attachment
+	ticket string
+	shown  bool
+}
+
+// attached lists a ticket's attachments, then its parent's, since a subticket is a part of its
+// parent's goal, and reads the PNG and JPEG images among them when the run's model reads images.
+func (t *TicketRuns) attached(project string, tk Ticket, model string) ([]runFile, []llm.Image) {
+	var files []runFile
+	add := func(k Ticket) {
+		for _, a := range k.Attachments {
+			files = append(files, runFile{Attachment: a, ticket: k.ID})
+		}
+	}
+	add(tk)
+	if tk.Parent != "" {
+		if p, err := t.tickets.Get(project, tk.Parent); err == nil {
+			add(p.Ticket)
+		}
+	}
+	if len(files) == 0 || !t.vision(model) {
+		return files, nil
+	}
+	var images []llm.Image
+	for i := range files {
+		f := &files[i]
+		if len(images) == maxRunImages || f.Size > maxRunImageBytes || (f.MIME != "image/png" && f.MIME != "image/jpeg") {
+			continue
+		}
+		data, err := t.tickets.ReadAttachment(project, f.ticket, f.ID)
+		if err != nil {
+			slog.Warn("a ticket image could not be read for its run", "ticket", f.ticket, "err", err)
+			continue
+		}
+		images = append(images, llm.Image{MediaType: f.MIME, Data: base64.StdEncoding.EncodeToString(data)})
+		f.shown = true
+	}
+	return files, images
 }
 
 func pathExists(p string) bool {

@@ -14,6 +14,9 @@ project's `.aigem/models.json` and the local model once it is set up. aigem
 knows the context window and output limit of the OpenAI GPT-5.x and xAI Grok
 models it ships with, and fills them in when you add one of those.
 
+A model entry may set `"vision": true` when the model reads images. Ticket and planner
+runs then send a ticket's images to it (see `docs/web.md`); without it they only list them.
+
 > A project file may add providers and tweak the models of an existing one, but
 > never its `base_url`, `api`, `auth`, or `headers`. It ships with a
 > possibly-cloned repository and must not be able to point a credential you stored

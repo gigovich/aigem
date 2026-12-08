@@ -172,7 +172,7 @@ func TestTwoPlanClicksOpenOnePlanner(t *testing.T) {
 
 func TestThePlannerPromptCarriesTheTicketRepositoriesDraftAndRule(t *testing.T) {
 	got := planPrompt(Ticket{ID: "TCK-1", Title: "goal", Body: "Make it fast.",
-		Comments: []Comment{{By: "you", Text: "Split it in two."}}},
+		Comments: []Comment{{By: "you", Text: "Split it in two."}}}, nil,
 		[]TicketView{{Ticket: Ticket{ID: "TCK-2", Repo: "api", Title: "Schema"}},
 			{Ticket: Ticket{ID: "TCK-3", Title: "Handler", DependsOn: []string{"TCK-2"}}}},
 		[]Repository{{Dir: "/p"}, {Name: "api", Dir: "/p/api"}})
@@ -185,7 +185,7 @@ func TestThePlannerPromptCarriesTheTicketRepositoriesDraftAndRule(t *testing.T) 
 			t.Errorf("the prompt lacks %q:\n%s", want, got)
 		}
 	}
-	if first := planPrompt(Ticket{ID: "TCK-1", Title: "goal"}, nil, nil); strings.Contains(first, "draft") {
+	if first := planPrompt(Ticket{ID: "TCK-1", Title: "goal"}, nil, nil, nil); strings.Contains(first, "draft") {
 		t.Errorf("a first plan has a draft section:\n%s", first)
 	}
 }

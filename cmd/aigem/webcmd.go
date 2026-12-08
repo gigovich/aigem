@@ -235,6 +235,10 @@ func runWebCommand(args []string) error {
 		Runs: runs, Tickets: tickets, Projects: projects,
 		Finished: backend.ticketFinished, Planned: backend.ticketPlanned,
 		Model: func(role string) string { return roleModelRef(rt.models.Load(), role) },
+		Vision: func(ref string) bool {
+			_, m, err := rt.models.Load().Resolve(ref)
+			return err == nil && m.Vision
+		},
 	})
 	backend.ticketRuns.Recover()
 	// Deferred after runs.Close, so it runs first: deliveries stop before the sessions do.

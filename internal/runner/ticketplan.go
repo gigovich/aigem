@@ -86,7 +86,9 @@ func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketV
 			draft = append(draft, k)
 		}
 	}
-	if err := t.runs.Apply(v.ID, RunOp{Op: OpSubmit, Text: planPrompt(moved.Ticket, draft, repos)}); err != nil {
+	files, images := t.attached(project, moved.Ticket, v.Model)
+	op := RunOp{Op: OpSubmit, Text: planPrompt(moved.Ticket, files, draft, repos), Images: images}
+	if err := t.runs.Apply(v.ID, op); err != nil {
 		t.review(project, tk.ID, v.ID, "the ticket could not be sent to the run: "+err.Error())
 	}
 	return t.runs.Get(v.ID)
@@ -121,9 +123,9 @@ func planWords(ev uisession.Event, summary *string) string {
 	return "the turn ended without plan_done"
 }
 
-func planPrompt(tk Ticket, draft []TicketView, repos []Repository) string {
+func planPrompt(tk Ticket, files []runFile, draft []TicketView, repos []Repository) string {
 	var b strings.Builder
-	b.WriteString(ticketText(tk))
+	b.WriteString(ticketText(tk, files))
 	b.WriteString("## Repositories\n\n- \"\" (the project directory)\n")
 	for _, r := range repos {
 		if r.Name != "" {
