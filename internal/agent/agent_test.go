@@ -897,24 +897,6 @@ func TestAnEmptyReplyIsNudgedOnceNotTakenAsTheAnswer(t *testing.T) {
 
 func listDir(id string) llm.Message { return call(id, "list_dir", `{"path":"."}`) }
 
-func TestTheRoundBudgetCountsTheWholeRunNotEachTurn(t *testing.T) {
-	reg, err := tools.NewRegistry(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fc := &scriptClient{replies: []llm.Message{listDir("a"), asst("first turn done"), listDir("b"), asst("wrapped")}}
-	ag := New(fc, reg, 0.3, nil, "")
-	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 3})
-	if ans, err := ag.Run(context.Background(), "one", Events{}); err != nil || ans != "first turn done" {
-		t.Fatalf("first turn = %q, %v", ans, err)
-	}
-	var stopped string
-	ans, err := ag.Run(context.Background(), "two", Events{OnBudgetExhausted: func(r string) { stopped = r }})
-	if err != nil || ans != "wrapped" || !strings.HasPrefix(stopped, RoundBudgetReason) {
-		t.Fatalf("second turn = %q, %v, stopped %q", ans, err, stopped)
-	}
-}
-
 func TestARepeatedCallIsWarnedAtFiveAndAnEditStartsTheCountAgain(t *testing.T) {
 	reg, err := tools.NewRegistry(t.TempDir())
 	if err != nil {
@@ -960,6 +942,25 @@ func TestARunWithoutAnEditForTooManyRoundsStops(t *testing.T) {
 	var stopped string
 	ans, err := ag.Run(context.Background(), "go", Events{OnBudgetExhausted: func(r string) { stopped = r }})
 	if err != nil || ans != "wrapped" || !strings.HasPrefix(stopped, "no progress") || fc.calls != 7 {
+		t.Fatalf("answer = %q, %v, stopped %q after %d calls", ans, err, stopped, fc.calls)
+	}
+}
+
+func TestOnlyACommandOutputNotSeenBeforeCountsAsProgress(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bash := func(id, cmd string) llm.Message { return call(id, "bash", fmt.Sprintf(`{"cmd":%q}`, cmd)) }
+	fc := &scriptClient{replies: []llm.Message{
+		bash("a", "echo a"), bash("b", "echo a"), bash("c", "printf 'a\\n'"), bash("d", "echo b"),
+		listDir("e"), listDir("f"), listDir("g"), asst("wrapped"),
+	}}
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxIdleRounds: 3})
+	var stopped string
+	ans, err := ag.Run(context.Background(), "go", Events{OnBudgetExhausted: func(r string) { stopped = r }})
+	if err != nil || ans != "wrapped" || !strings.HasPrefix(stopped, "no progress") || fc.calls != 8 {
 		t.Fatalf("answer = %q, %v, stopped %q after %d calls", ans, err, stopped, fc.calls)
 	}
 }

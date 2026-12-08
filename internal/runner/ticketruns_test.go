@@ -368,6 +368,13 @@ func TestARunGoesOnPastTheOldFortyRoundsInOneTurn(t *testing.T) {
 	if got.Status != TicketDone || len(got.Comments) != 1 {
 		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
 	}
+	f.script.mu.Lock()
+	defer f.script.mu.Unlock()
+	for _, m := range f.script.last {
+		if strings.HasPrefix(m.Content, "Automatic continue") {
+			t.Fatal("the run was continued: a turn stopped at the old round limit")
+		}
+	}
 }
 
 func TestAnotherBudgetStopStillBlocks(t *testing.T) {

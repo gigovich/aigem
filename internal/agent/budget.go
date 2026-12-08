@@ -10,9 +10,9 @@ const (
 	DefaultBudgetMaxRepeatedToolCalls = 8
 	DefaultBudgetMaxDuration          = 20 * time.Minute
 
-	// A ticket run's ceiling, for the whole run: the longest successful qwen run took 163 rounds
-	// and 29 minutes, and the longest stretch of one without an edit or a new command output 42
-	// rounds.
+	// A ticket run's turn: budget stops are not continued, so this is the run's ceiling until a
+	// person replies. The longest successful qwen run took 163 rounds and 29 minutes, and its
+	// longest stretch without an edit or a new command output 42 rounds.
 	RunBudgetMaxModelRounds = 300
 	RunBudgetMaxDuration    = 2 * time.Hour
 	RunBudgetMaxIdleRounds  = 60
@@ -22,14 +22,10 @@ const (
 // stops the turn.
 const repeatWarnAt = 5
 
-// RoundBudgetReason starts the reason a turn stopped at MaxModelRounds.
-const RoundBudgetReason = "model round budget reached"
-
-// TurnBudget bounds an unattended session. Zero fields are disabled, which preserves the
-// existing unbounded interactive behavior unless a front-end opts in. MaxModelRounds and
-// MaxDuration count from the session's first turn, so a run that takes several turns has one
-// ceiling. MaxRepeatedToolCalls counts identical calls since the last edit, and MaxIdleRounds the
-// rounds since the last edit or command output not seen before.
+// TurnBudget bounds one user turn. Zero fields are disabled, which preserves the existing
+// unbounded interactive behavior unless a front-end opts in. MaxRepeatedToolCalls counts identical
+// calls since the last new edit, and MaxIdleRounds the rounds since the last new edit or command
+// output.
 type TurnBudget struct {
 	MaxModelRounds       int
 	MaxToolCalls         int

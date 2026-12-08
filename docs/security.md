@@ -51,13 +51,14 @@ Unattended work also carries runaway budgets.
 - **A `-p` turn:** 20 minutes wall-clock, 40 model rounds, 120 tool calls and 8 identical tool
   calls. Tune them with `--turn-timeout`, `--max-model-rounds`, `--max-tool-calls` and
   `--max-repeat-tool-calls`, or set a value to `0` to disable that budget.
-- **A ticket run** (implementer or planner): one ceiling for the whole run, 300 model rounds and 2
-  hours from its first turn, plus 8 identical tool calls, and 60 rounds with no progress: no
-  `edit_file` or `write_file` call and no `bash` output not seen before. The longest successful
-  qwen run took 163 rounds and 29 minutes, and its longest stretch without progress 42 rounds.
-  There is no per-turn round or tool-call limit.
+- **A ticket run's turn** (implementer or planner): 300 model rounds, 2 hours, 8 identical tool
+  calls, and 60 rounds with no progress: no new edit and no `bash` output not seen before. No
+  tool-call limit. A budget stop is not continued, so this is the run's ceiling until a person
+  replies; a reply starts a new turn with a new budget. The longest successful qwen run took 163
+  rounds and 29 minutes, and its longest stretch without progress 42 rounds. A planner has no
+  edits or `bash`, so 60 rounds is its cap; planners have used at most 20.
 
-Identical tool calls are counted since the last edit, so running the same test again after a
+Identical tool calls are counted since the last new edit, so running the same test again after a
 change is not a repeat. The fifth identical call gets a note in its result: its result will not
 change, do something different. The ninth stops the turn.
 

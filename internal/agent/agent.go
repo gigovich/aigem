@@ -3,6 +3,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/gigovich/aigem/internal/hooks"
 	"github.com/gigovich/aigem/internal/llm"
@@ -83,8 +83,7 @@ type Events struct {
 	OnNotice    func(text string)
 	// OnBudgetExhausted fires when the turn is stopped by a runaway-protection
 	// budget (model rounds, tool calls, wall clock). The turn still returns a
-	// normal answer (a wrap-up when possible); the callback lets an unattended
-	// front-end schedule a continuation instead of silently going idle.
+	// normal answer (a wrap-up when possible).
 	OnBudgetExhausted func(reason string)
 	// OnUsage reports the estimated tokens currently held in context.
 	OnUsage func(tokens int)
@@ -146,11 +145,8 @@ type Agent struct {
 	failedEdits map[string]string
 	guardTrips  int
 
-	// budget bounds an unattended session when a front-end opts in; rounds and started count
-	// toward it across turns.
-	budget  TurnBudget
-	rounds  int
-	started time.Time
+	// budget bounds one user turn when a front-end opts in (an unattended run).
+	budget TurnBudget
 
 	// Compaction policy and state (all guarded by mu).
 	compact    CompactConfig
@@ -302,7 +298,6 @@ func (a *Agent) Reset() {
 	a.compactSeq = 0
 	a.tokCache = nil
 	a.served = servedPrompt{}
-	a.rounds, a.started = 0, time.Time{}
 }
 
 // ContextTokens is how many tokens the next request would send: the provider's own count of the
@@ -356,11 +351,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	budget := a.budget
 	budgetCtx := false
 	if budget.MaxDuration > 0 {
-		if a.started.IsZero() {
-			a.started = time.Now()
-		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, a.started.Add(budget.MaxDuration))
+		ctx, cancel = context.WithTimeout(ctx, budget.MaxDuration)
 		defer cancel()
 		budgetCtx = true
 	}
@@ -421,7 +413,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	lastPlanSig := "" // plan state at the last auto-continue, to detect no progress
 	modelRounds, toolCalls, idleRounds := 0, 0, 0
 	repeatedTools := map[string]int{}
-	seenOutputs := map[string]bool{}
+	seen := map[[sha256.Size]byte]bool{} // edits and command outputs, for progress
 	for {
 		if err := ctx.Err(); err != nil {
 			if budgetCtx && err == context.DeadlineExceeded {
@@ -439,8 +431,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		// tool_use/tool_result pairing is clean and we can ask for a wrap-up summary instead
 		// of a bare "budget exhausted" line. The tool-call/repeat checks below cannot do this
 		// (they fire before results are appended).
-		if budget.MaxModelRounds > 0 && a.rounds >= budget.MaxModelRounds {
-			return a.budgetStop(ctx, ev, fmt.Sprintf("%s (%d)", RoundBudgetReason, budget.MaxModelRounds),
+		if budget.MaxModelRounds > 0 && modelRounds >= budget.MaxModelRounds {
+			return a.budgetStop(ctx, ev, fmt.Sprintf("model round budget reached (%d)", budget.MaxModelRounds),
 				modelRounds, toolCalls)
 		}
 		if budget.MaxIdleRounds > 0 && idleRounds >= budget.MaxIdleRounds {
@@ -451,7 +443,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		// iteration are appended, so compaction never splits a tool_use pair.
 		a.maybeCompact(ctx, ev)
 		modelRounds++
-		a.rounds++
 		assistant, err := a.call(ctx, defs, ev)
 		if err != nil {
 			if budgetCtx && ctx.Err() == context.DeadlineExceeded {
@@ -460,7 +451,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			if llm.IsContextOverflow(err) && !overflowed {
 				overflowed = true
 				modelRounds--
-				a.rounds--
 				a.shrinkAfterOverflow(ctx, ev)
 				continue
 			}
@@ -555,7 +545,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			return a.budgetExhausted(ev, fmt.Sprintf("tool-call budget exhausted (%d)", budget.MaxToolCalls),
 				modelRounds, toolCalls), nil
 		}
-		warn := map[int]bool{}
+		warn := make([]bool, len(assistant.ToolCalls))
 		if budget.MaxRepeatedToolCalls > 0 {
 			for i, tc := range assistant.ToolCalls {
 				sig := tc.Function.Name + "\x00" + tc.Function.Arguments
@@ -584,13 +574,18 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		results := a.runToolCalls(ctx, assistant.ToolCalls, calls, ev)
 		idleRounds++
 		for i, tc := range assistant.ToolCalls {
-			switch {
-			case deterministicEditTools[tc.Function.Name]:
+			// Progress is an edit not made before, or a command output not seen before.
+			progress := tc.Function.Name + "\x00" + tc.Function.Arguments
+			if tc.Function.Name == "bash" {
+				progress = "bash\x00" + results[i]
+			}
+			if key := sha256.Sum256([]byte(progress)); (deterministicEditTools[tc.Function.Name] ||
+				tc.Function.Name == "bash") && !seen[key] {
+				seen[key] = true
 				idleRounds = 0
-				clear(repeatedTools)
-			case tc.Function.Name == "bash" && !seenOutputs[results[i]]:
-				seenOutputs[results[i]] = true
-				idleRounds = 0
+				if deterministicEditTools[tc.Function.Name] {
+					clear(repeatedTools)
+				}
 			}
 			if warn[i] {
 				results[i] += fmt.Sprintf("\n\n[You have made this exact call %d times since your last edit, so "+
