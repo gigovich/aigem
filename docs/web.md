@@ -555,7 +555,10 @@ rules (`planRule` in `internal/runner/ticketplan.go`): read the code first and c
 keep a task one run can do as a single subticket, write each body in Markdown with the sections
 `## Context`, `## Current code`, `## Change`, `## Interfaces`, `## Done when` and
 `## Out of scope`, check the subtickets against the ticket before `plan_done`, and never plan a
-deploy. `create_subticket` refuses a body without those sections and names the missing ones.
+deploy. `## Done when` lists only checks the run can do itself (tests, commands); a check that
+needs a browser or a person goes on a last line `Person checks: ...`, which the ticket's
+Description shows like the rest of the body. `create_subticket` refuses a body without those
+sections and names the missing ones.
 Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`, `update_subticket` (a
 draft's body), `delete_subticket`, `set_dependencies` and `plan_done`; they act only while the
 ticket is `planning` under that run, and write only its subtickets.

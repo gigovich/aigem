@@ -58,7 +58,7 @@ const SILENT = new Set<string>([
  * than dropped, because a row that shows only the command hides the flag that
  * made it dangerous.
  */
-const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'skill']
+const ARG_KEYS = ['cmd', 'command', 'file_path', 'path', 'pattern', 'query', 'url', 'skill']
 
 function scalar(v: unknown): string {
   if (typeof v === 'string') return v.trim()

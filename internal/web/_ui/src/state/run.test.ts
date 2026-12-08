@@ -233,6 +233,7 @@ test('a tool row shows the argument that names what it touched', () => {
   expect(row?.text).toBe('run_command go test ./... · unused · timeout=30')
   expect(toRow(ev(2, EventKind.ToolStart, { name: 'read_file', args: { path: 'a.go' } }))?.text)
     .toBe('read_file a.go')
+  expect(toRow(ev(3, EventKind.ToolStart, { name: 'bash', args: { cmd: 'ls -la' } }))?.text).toBe('bash ls -la')
 })
 
 // A result row carries the output the daemon sent, under the name, so the

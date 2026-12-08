@@ -26,8 +26,9 @@ of the other subtickets. You cannot change code.
    - ` + "`## Change`" + `: the exact change as a bullet list; a short code block when it helps.
    - ` + "`## Interfaces`" + `: what it takes from or gives to other subtickets (names, types,
      routes), or "None".
-   - ` + "`## Done when`" + `: a checklist (` + "`- [ ] ...`" + `) a reviewer can verify, with the test
-     to add or update.
+   - ` + "`## Done when`" + `: a checklist (` + "`- [ ] ...`" + `) of checks the run can do itself: the
+     tests to add or update and the commands to run. The run has no browser and no person to
+     ask, so put a check that needs one on a last line ` + "`Person checks: ...`" + `.
    - ` + "`## Out of scope`" + `: what it must not touch.
 
    Use bullet lists, not long paragraphs, and backticks for files, functions and commands.

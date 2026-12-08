@@ -44,10 +44,11 @@ const ToolText = memo(function ToolText({
   // Re-measured when the text changes and whenever the box is resized, so
   // text hidden by a narrower window stays reachable through the button.
   // ResizeObserver is optional: a browser without it still gets the
-  // line-count answer, just not the re-measure on width change.
+  // line-count answer, just not the re-measure on width change. An open box
+  // always fits its text, so it keeps the answer from before it opened.
   useLayoutEffect(() => {
     const el = body.current
-    if (!el) return
+    if (!el || open) return
     const measure = () => setOverflows(overflowsText(el, r.text))
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -142,8 +143,8 @@ const Row = memo(function Row({
           <span
             className="overflow-hidden text-ellipsis whitespace-nowrap"
             style={{
-              fontFamily: r.mono ? 'var(--mono)' : 'var(--sans)',
-              fontSize: r.mono ? '0.78125rem' : '0.84375rem',
+              fontFamily: 'var(--sans)',
+              fontSize: '0.84375rem',
               fontWeight: r.phase ? 500 : 400,
               color: r.phase ? 'var(--fg)' : 'var(--fg-muted)',
             }}
@@ -151,6 +152,7 @@ const Row = memo(function Row({
             {r.text}
           </span>
         )}
+        {!r.mono && r.meta && <span className="flex-none font-mono text-[0.6875rem] text-fg-subtle">{r.meta}</span>}
       </div>
     </div>
   )

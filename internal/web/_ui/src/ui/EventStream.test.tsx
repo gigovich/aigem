@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { EventKind } from '@/lib/wire'
 import type { RunEvent } from '@/lib/wire'
+import { toRow } from '@/state/eventrow'
 import { applyAll, emptyRun } from '@/state/run'
 import { EventStream } from './EventStream'
 
@@ -64,6 +65,32 @@ test('a five-line result opens to its last line and closes again', async () => {
   expect(screen.getByRole('button', { name: 'show more' })).toHaveAttribute('aria-expanded', 'false')
 })
 
+// In a browser the opened box measures as fitting its text; the control that
+// closes it must stay all the same. jsdom lays nothing out, so the layout is faked:
+// a row clamped by maxHeight is shorter than its text, an open one is not.
+test('a row opened in a laid-out page can be closed again', async () => {
+  const user = userEvent.setup()
+  const proto = HTMLElement.prototype
+  const spies = [
+    vi.spyOn(proto, 'scrollHeight', 'get').mockReturnValue(200),
+    vi.spyOn(proto, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.style.maxHeight ? 80 : 200
+    }),
+  ]
+  try {
+    const { rows } = applyAll(emptyRun(), [toolEnd(1, { text: 'one long line' })])
+    render(<EventStream rows={rows} label="Run" />)
+    const button = screen.getByRole('button', { name: 'show more' })
+    await user.click(button)
+    await user.click(screen.getByRole('button', { name: 'show less' }))
+    // The same button, still focused: a keyboard user is not dropped to the page.
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveFocus()
+  } finally {
+    for (const s of spies) s.mockRestore()
+  }
+})
+
 // A failed call says so on the row, and the output it produced is still there
 // to read - the error is a line of the preview, not a replacement for it.
 test('a failed result shows the error and the output under the name', () => {
@@ -103,4 +130,21 @@ test('show all is offered only when the daemon kept a body', () => {
   const all = screen.getAllByRole('button', { name: /Show all output/ })
   expect(all).toHaveLength(1)
   expect(all[0]).toHaveAttribute('aria-label', expect.stringContaining('bash'))
+})
+
+// The small label at the end of a row is a fact of its own - how many images,
+// which agent, what it cost, who answered - and every kind of row keeps it.
+test('rows that are not tool rows keep their label', () => {
+  const at = { time: '2026-12-07T12:00:00Z' }
+  const rows = [
+    { seq: 1, kind: EventKind.UserMessage, text: 'look', images: 2 },
+    { seq: 2, kind: EventKind.AgentStart, id: 'a', name: 'code-writer', text: 'go' },
+    { seq: 3, kind: EventKind.AgentEnd, id: 'a', text: 'done', tokens: 1200 },
+    { seq: 4, kind: EventKind.Todo, todos: [{ text: 'a' }, { text: 'b' }] },
+    { seq: 5, kind: EventKind.ApprovalResolved, id: 'ap-1', decision: 'once', by: 'tab w1kz' },
+  ].map((e) => toRow({ ...at, ...e } as RunEvent)!)
+  render(<EventStream rows={rows} label="Run" />)
+  for (const label of ['2 images', 'code-writer', '1,200 tok', '2 items', 'by tab w1kz']) {
+    expect(screen.getByText(label)).toBeInTheDocument()
+  }
 })
