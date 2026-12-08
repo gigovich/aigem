@@ -219,18 +219,30 @@ test('a subagent tool call is drawn deeper than the conversation it serves', () 
   expect(toRow(ev(3, EventKind.SubToolEnd, { name: 'read_file', run_id: 'a-1' }))?.level).toBe(2)
 })
 
-// A tool row shows the argument that says what it did. Preferring the wrong
-// field shows a command's `query` where its command belongs.
+// A tool row shows the argument that says what it did, and keeps the rest:
+// preferring the wrong field shows a command's `query` where its command
+// belongs, and dropping the others hides the flag that made it dangerous.
+// Known keys lead with their value; anything else is kept as `key=value`.
 test('a tool row shows the argument that names what it touched', () => {
   const row = toRow(
     ev(1, EventKind.ToolStart, {
       name: 'run_command',
-      args: { query: 'unused', command: 'go test ./...' },
+      args: { query: 'unused', command: 'go test ./...', timeout: 30 },
     }),
   )
-  expect(row?.text).toBe('run_command go test ./...')
+  expect(row?.text).toBe('run_command go test ./... · unused · timeout=30')
   expect(toRow(ev(2, EventKind.ToolStart, { name: 'read_file', args: { path: 'a.go' } }))?.text)
     .toBe('read_file a.go')
+})
+
+// A result row carries the output the daemon sent, under the name, so the
+// preview can show what a call returned and not only that it ran.
+test('a result row shows the name, the error, and the output', () => {
+  expect(toRow(ev(1, EventKind.ToolEnd, { name: 'bash', text: 'ok\nsecond' }))?.text)
+    .toBe('bash\nok\nsecond')
+  const failed = toRow(ev(2, EventKind.ToolEnd, { name: 'bash', error: 'exit 1', text: 'boom' }))
+  expect(failed?.text).toBe('bash\nexit 1\nboom')
+  expect(toRow(ev(3, EventKind.ToolEnd, { name: 'bash' }))?.text).toBe('bash')
 })
 
 // The timeline is where a person reads back what the agent actually did, so a
