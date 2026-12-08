@@ -488,10 +488,10 @@ reused, so a ticket blocked by a restart continues where it stopped. The daemon 
 ticket, the discussion, its attachments and the rule: call `ticket_done` with a short Markdown
 summary when the work is complete, and never install, deploy, restart or stop aigem or any
 other service. A subticket's run also reads the plan it is part of: the parent's text and
-discussion, where the planner's summary is, and the list of its subtickets with their status.
+discussion, including the planner's summary, and its sibling subtickets with their status.
 
 An autonomous run's `bash` refuses a command that names `systemctl`, `pkill`, `killall`,
-`launchctl`, `make install`, `go install`, `aigem-web` or `go/bin/aigem`. The check reads words:
+`launchctl`, `make install`, `go install` or `go/bin/aigem`. The check reads words:
 it stops a run that follows a deploy recipe, not one that hides the command, for example in a
 script it writes or by killing a process id.
 
@@ -556,9 +556,9 @@ keep a task one run can do as a single subticket, write each body in Markdown wi
 `## Context`, `## Current code`, `## Change`, `## Interfaces`, `## Done when` and
 `## Out of scope`, check the subtickets against the ticket before `plan_done`, and never plan a
 deploy. `create_subticket` refuses a body without those sections and names the missing ones.
-Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`, `delete_subticket`,
-`set_dependencies` and `plan_done`; they act only while the ticket is `planning` under that run,
-and write only its subtickets.
+Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`, `update_subticket` (a
+draft's body), `delete_subticket`, `set_dependencies` and `plan_done`; they act only while the
+ticket is `planning` under that run, and write only its subtickets.
 
 The plan is a draft of ordinary `open` subtickets (`by: run RUN-n`). While the parent is
 `planning` or `review` its status is not derived from them, a draft has no status moves, and

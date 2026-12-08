@@ -136,10 +136,8 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 				if err := json.Unmarshal(args, &in); err != nil {
 					return "", err
 				}
-				if missing := missingSections(in.Body); len(missing) > 0 {
-					return "", refuse("the body lacks %s: write it in Markdown with the sections ## %s, "+
-						"in that order, as the plan rules say", strings.Join(missing, ", "),
-						strings.Join(subticketSections, ", ## "))
+				if err := checkSections(in.Body); err != nil {
+					return "", err
 				}
 				if err := t.planRepo(ctx, tr.project, in.Repo); err != nil {
 					return "", err
@@ -163,6 +161,25 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 					return "", err
 				}
 				return "Deleted " + in.ID + ".", nil
+			}},
+		&planTool{"update_subticket", "Replace the body of a subticket of the ticket you plan.",
+			`{"type":"object","properties":{"id":{"type":"string"},"body":{"type":"string"}},` +
+				`"required":["id","body"]}`,
+			func(_ context.Context, args json.RawMessage) (string, error) {
+				var in struct {
+					ID   string `json:"id"`
+					Body string `json:"body"`
+				}
+				if err := json.Unmarshal(args, &in); err != nil {
+					return "", err
+				}
+				if err := checkSections(in.Body); err != nil {
+					return "", err
+				}
+				if _, err := t.tickets.update(tr.project, in.ID, TicketPatch{Body: &in.Body}, tr.run); err != nil {
+					return "", err
+				}
+				return "Updated " + in.ID + ".", nil
 			}},
 		&planTool{"set_dependencies", "Replace the tickets a subticket of the ticket you plan waits for.",
 			`{"type":"object","properties":{"id":{"type":"string"},"dependsOn":` + depsSchema +

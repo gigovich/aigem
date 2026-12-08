@@ -763,6 +763,9 @@ func (t *TicketRuns) planContext(project string, tk Ticket) string {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s: %s (%s)", k.ID, k.Title, k.Status)
+		if len(k.DependsOn) > 0 {
+			fmt.Fprintf(&b, ", waits for %s", strings.Join(k.DependsOn, ", "))
+		}
 		if k.ID == tk.ID {
 			b.WriteString(", this ticket")
 		}

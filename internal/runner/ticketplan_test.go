@@ -185,7 +185,7 @@ func TestThePlannerPromptCarriesTheTicketRepositoriesDraftAndRule(t *testing.T) 
 			t.Errorf("the prompt lacks %q:\n%s", want, got)
 		}
 	}
-	if first := planPrompt(Ticket{ID: "TCK-1", Title: "goal"}, nil, nil, nil); strings.Contains(first, "draft") {
+	if first := planPrompt(Ticket{ID: "TCK-1", Title: "goal"}, nil, nil, nil); strings.Contains(first, "## Your draft") {
 		t.Errorf("a first plan has a draft section:\n%s", first)
 	}
 }
@@ -194,8 +194,8 @@ func TestThePlannerPromptCarriesTheTicketRepositoriesDraftAndRule(t *testing.T) 
 // waits for review.
 func (f *fixture) planned(id string) RunView {
 	f.t.Helper()
-	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`), call("plan_done", `{"summary":"One step."}`),
-		say("ok"))
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
 	v := f.plan(id)
 	f.next(id, 0)
 	f.idle(v.ID)

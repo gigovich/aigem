@@ -13,8 +13,9 @@ import (
 
 const planRule = `## How to plan
 
-Each subticket is done by one autonomous coding run with a small context. It reads its subticket,
-this ticket and the titles of the other subtickets, nothing else. You cannot change code.
+Each subticket is done by one autonomous coding run with a small context. Besides the code, it
+reads its subticket, this ticket with its discussion and your plan_done summary, and the titles
+of the other subtickets. You cannot change code.
 
 1. Read before you plan: open every file and function you will name, and cite them as ` + "`path:line`" + `.
 2. Do not split what one run can do (one component or area, about 150 changed lines or less):
@@ -23,21 +24,32 @@ this ticket and the titles of the other subtickets, nothing else. You cannot cha
    - ` + "`## Context`" + `: why, and which part of this ticket it covers.
    - ` + "`## Current code`" + `: ` + "`path:line`" + ` and what the code does now.
    - ` + "`## Change`" + `: the exact change as a bullet list; a short code block when it helps.
-   - ` + "`## Interfaces`" + `: what it takes from or gives to other subtickets (names, types, routes), or "None".
-   - ` + "`## Done when`" + `: a checklist (` + "`- [ ] ...`" + `) a reviewer can verify, with the test to add or update.
+   - ` + "`## Interfaces`" + `: what it takes from or gives to other subtickets (names, types,
+     routes), or "None".
+   - ` + "`## Done when`" + `: a checklist (` + "`- [ ] ...`" + `) a reviewer can verify, with the test
+     to add or update.
    - ` + "`## Out of scope`" + `: what it must not touch.
 
    Use bullet lists, not long paragraphs, and backticks for files, functions and commands.
 4. Link subtickets with dependencies when one needs another's result.
-5. Before plan_done, read each subticket back with get_ticket and check: every point of this ticket
-   is covered by exactly one subticket, nothing overlaps, the order works, and each one can be
-   understood alone. Fix what fails by deleting and recreating the subticket.
+5. Before plan_done, check the subtickets: every point of this ticket is covered by exactly one,
+   nothing overlaps, the order works, and each one can be understood alone. Read with get_ticket
+   only drafts from an earlier plan. Fix a body with update_subticket.
 6. Never plan a deploy, an install or a restart of aigem or any service: a person does that.
 
 Then call plan_done with a short Markdown summary: one bullet per subticket.`
 
 // subticketSections are the headings planRule asks every subticket body for, in order.
 var subticketSections = []string{"Context", "Current code", "Change", "Interfaces", "Done when", "Out of scope"}
+
+// checkSections refuses a subticket body that lacks one of subticketSections, naming the missing ones.
+func checkSections(body string) error {
+	if missing := missingSections(body); len(missing) > 0 {
+		return refuse("the body lacks %s: write it in Markdown with the sections ## %s, as the plan "+
+			"rules say", strings.Join(missing, ", "), strings.Join(subticketSections, ", ## "))
+	}
+	return nil
+}
 
 // missingSections lists the "## " headings of subticketSections that body lacks.
 func missingSections(body string) []string {

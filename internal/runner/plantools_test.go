@@ -165,3 +165,24 @@ func TestChatToolsFileTicketsInTheProject(t *testing.T) {
 		t.Fatalf("get = %q, %v", out, err)
 	}
 }
+
+func TestThePlannerFixesADraftBodyInPlace(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	_, tr := f.planning("goal")
+	ts := f.tr.planTools(tr)
+	if _, err := runTool(t, ts, "create_subticket", `{"title":"a",`+sections+`}`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runTool(t, ts, "update_subticket", `{"id":"TCK-2","body":"thin"}`)
+	refusal(t, err, "the body lacks ## Context")
+	fixed := strings.Replace(sections, `"body":"`, `"id":"TCK-2","body":"Better.\n`, 1)
+	if out, err := runTool(t, ts, "update_subticket", `{`+fixed+`}`); err != nil || out != "Updated TCK-2." {
+		t.Fatalf("update = %q, %v", out, err)
+	}
+	if kid, _ := f.tickets.Get(f.project, "TCK-2"); !strings.HasPrefix(kid.Body, "Better.\n## Context") {
+		t.Errorf("body = %q", kid.Body)
+	}
+	if _, err := f.tickets.Update(f.project, "TCK-2", TicketPatch{Body: ptr("x")}); err == nil {
+		t.Error("a person changed a body")
+	}
+}

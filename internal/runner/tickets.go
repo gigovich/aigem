@@ -27,6 +27,8 @@ type NewTicket struct {
 type TicketPatch struct {
 	Status    *string
 	DependsOn *[]string
+	// Body is for a planner run fixing a draft of its own plan; a person's body never changes.
+	Body *string
 }
 
 type Tickets struct {
@@ -176,6 +178,16 @@ func (t *Tickets) update(project, id string, p TicketPatch, run string) (TicketV
 			}
 			changed = !slices.Equal(deps, tk.DependsOn)
 			tk.DependsOn = deps
+		}
+		if p.Body != nil {
+			if run == "" {
+				return nil, refuse("a ticket's body cannot be changed after create")
+			}
+			if err := planLock(tab.Tickets, tk.Parent, run); err != nil {
+				return nil, err
+			}
+			changed = changed || *p.Body != tk.Body
+			tk.Body = *p.Body
 		}
 		if p.Status != nil && *p.Status != tk.Status {
 			switch {

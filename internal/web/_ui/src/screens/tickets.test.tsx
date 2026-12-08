@@ -768,6 +768,8 @@ test('a parent blocked by its own run needs you; one blocked only through a subt
   const kid = ticket('TCK-2', { status: 'blocked', parent: 'TCK-1' })
   expect(needingYou([ticket('TCK-1', { status: 'blocked' }), ticket('TCK-2', { parent: 'TCK-1' })])).toHaveLength(1)
   expect(needingYou([ticket('TCK-1', { status: 'blocked' }), kid]).map((t) => t.id)).toEqual(['TCK-2'])
+  const closed = ticket('TCK-2', { status: 'closed', parent: 'TCK-1' })
+  expect(needingYou([ticket('TCK-1', { status: 'blocked' }), closed]).map((t) => t.id)).toEqual(['TCK-1'])
 })
 
 test('a parent blocked by a closed subticket lists it with what to do', async () => {
