@@ -255,6 +255,169 @@ export function TicketStatusLabel({ ticket }: { ticket: Ticket }) {
 export const INPUT =
   'rounded-md border border-line bg-bg px-2 py-1 text-[0.8125rem] text-fg outline-none focus:border-primary'
 
+/**
+ * The "Waits for" field: a multi-select with autocomplete over the project's
+ * tickets.
+ *
+ * The search is local and covers every ticket handed in - the table's filter
+ * and collapsed branches say nothing about what a ticket may depend on. Only
+ * unfinished tickets are offered, and never the parent or an already chosen
+ * id, so a selection can hold no duplicates and no dead ends.
+ */
+function WaitsForPicker({ tickets, parent, deps, onChange }: {
+  tickets: Ticket[]
+  parent: string
+  deps: string[]
+  onChange: (deps: string[]) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+
+  const q = query.trim().toLowerCase()
+  const matches = tickets.filter(
+    (t) =>
+      t.id !== parent &&
+      t.status !== 'done' &&
+      t.status !== 'closed' &&
+      !deps.includes(t.id) &&
+      (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)),
+  )
+  const shown = open && matches.length > 0
+
+  // The highlighted row follows the matches: a selection removed or a query
+  // narrowed can leave the old index past the end of the list. Clamped during
+  // the render rather than in an effect, so no state is set from one.
+  const at = matches.length === 0 ? 0 : Math.min(active, matches.length - 1)
+
+  // The highlighted row stays in view as the arrows walk the list.
+  useEffect(() => {
+    list.current?.children[at]?.scrollIntoView?.({ block: 'nearest' })
+  }, [at])
+
+  const pick = (id: string) => {
+    onChange([...deps, id])
+    // The query is cleared so the next search starts fresh, and focus stays in
+    // the field so several dependencies can be chosen in a row.
+    setQuery('')
+    setActive(0)
+    setOpen(true)
+    input.current?.focus()
+  }
+
+  const keydown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      // Closes the suggestions only: the dialog's own Escape must not fire.
+      e.stopPropagation()
+      setOpen(false)
+      return
+    }
+    if (!shown) {
+      // The arrow brings back the list Escape closed, without typing.
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setOpen(true)
+      }
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((i) => (i + 1) % matches.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((i) => (i - 1 + matches.length) % matches.length)
+    } else if (e.key === 'Enter') {
+      // Chooses the highlighted ticket instead of submitting the form.
+      e.preventDefault()
+      const t = matches[at]
+      if (t) pick(t.id)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1 text-[0.78125rem] text-fg-subtle">
+      <span>Waits for</span>
+      {/* Above the field: the open suggestions overlay what is below it, and a
+          click meant for a remove button would pick a ticket instead. */}
+      {deps.length > 0 && (
+        <ul aria-label="Waiting for" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          {deps.map((id) => (
+            <li
+              key={id}
+              className="flex h-5.5 items-center gap-1.5 rounded-[0.3125rem] border border-line bg-bg px-2 font-mono text-[0.71875rem] text-fg-muted"
+            >
+              <span>{id}</span>
+              <button
+                type="button"
+                onClick={() => onChange(deps.filter((d) => d !== id))}
+                aria-label={`Remove ${id}`}
+                className="text-fg-subtle hover:text-fg"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="relative">
+        <input
+          ref={input}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setActive(0)
+            setOpen(true)
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={keydown}
+          placeholder="Search by id or title…"
+          aria-label="Waits for"
+          role="combobox"
+          aria-expanded={shown}
+          aria-controls="waits-for-list"
+          aria-autocomplete="list"
+          aria-activedescendant={shown && matches[at] ? `waits-for-${matches[at].id}` : undefined}
+          className={`${INPUT} w-full`}
+        />
+        {shown && (
+          <ul
+            id="waits-for-list"
+            ref={list}
+            role="listbox"
+            aria-label="Matching tickets"
+            className="absolute z-10 mt-1 max-h-40 w-full overflow-y-auto rounded-md border border-line-strong bg-surface p-1 shadow-panel"
+          >
+            {matches.map((t, i) => (
+              // Presentational: a listbox owns options, and a wrapper between
+              // them breaks that ownership.
+              <li
+                key={t.id}
+                id={`waits-for-${t.id}`}
+                role="option"
+                aria-selected={i === at}
+                // mousedown, not click: the list closes on blur, and a click
+                // would arrive after the field has already lost focus.
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  pick(t.id)
+                }}
+                onMouseEnter={() => setActive(i)}
+                className={`flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 ${i === at ? 'bg-s0' : ''}`}
+              >
+                <span className="font-mono text-[0.71875rem] text-fg-subtle">{t.id}</span>
+                <span className="truncate text-[0.8125rem] text-fg">{t.title}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function NewTicketDialog({
   project,
   tickets,
@@ -277,7 +440,12 @@ export function NewTicketDialog({
   const [busy, setBusy] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const ready = title.trim() !== '' && !busy
-  const waits = deps.filter((d) => d !== parent)
+  // The parent is out of the offered ids, but a selection made before the
+  // parent was set must not ride along: only ids the picker still offers are
+  // sent, so no unknown, done or closed ticket can reach the daemon.
+  const waits = deps.filter(
+    (d) => d !== parent && tickets.some((t) => t.id === d && t.status !== 'done' && t.status !== 'closed'),
+  )
 
   useEffect(() => {
     const abort = new AbortController()
@@ -386,21 +554,7 @@ export function NewTicketDialog({
             </select>
           </label>
         )}
-        <label className="flex flex-col gap-1 text-[0.78125rem] text-fg-subtle">
-          Waits for
-          <select
-            multiple
-            value={deps}
-            onChange={(e) => setDeps(Array.from(e.target.selectedOptions, (o) => o.value))}
-            className={`${INPUT} h-24`}
-          >
-            {tickets.filter((t) => t.id !== parent && t.status !== 'done').map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.id} {t.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <WaitsForPicker tickets={tickets} parent={parent} deps={waits} onChange={setDeps} />
         <div className="flex flex-col gap-1 text-[0.78125rem] text-fg-subtle">
           <span className="flex items-center gap-2">
             Description (markdown)
