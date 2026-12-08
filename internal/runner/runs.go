@@ -154,6 +154,8 @@ type RunRequest struct {
 	// OnTurn is called with every turn_start, budget_exhausted and turn_end, in order, on a
 	// goroutine of the run's own; a slow call delays only the next one.
 	OnTurn func(uisession.Event)
+	// WrapUp, when set, says whether a turn the round budget stops asks the model for a wrap-up.
+	WrapUp func() bool
 }
 
 // Root is where the session's tools are rooted: the ticket's worktree, else Dir, else dir.

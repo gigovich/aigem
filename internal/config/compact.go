@@ -5,11 +5,12 @@ import (
 	"os"
 )
 
-// The share of the context window at which a conversation is summarized. Below 50 summaries would
-// replace the cheaper eviction of old tool output at 50%; above 80 the hard trim at 85% acts first.
+// The share of the context window at which a conversation is summarized. Below 70 summaries would
+// come before, or right after, the cheaper eviction of old tool output at 65%; above 80 the hard
+// trim at 85% acts first.
 const (
-	DefaultCompactAtPct = 70
-	MinCompactAtPct     = 50
+	DefaultCompactAtPct = 75
+	MinCompactAtPct     = 70
 	MaxCompactAtPct     = 80
 )
 

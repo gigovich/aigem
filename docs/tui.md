@@ -87,15 +87,15 @@ escalates with pressure - used tokens as a fraction of the model's context
 window. That window comes from the selected model and follows a `/model` switch;
 `--ctx-size` is only the fallback for a model that advertises none:
 
-1. At `--evict-at-pct` (default 50%) old `read_file` and tool outputs are replaced
+1. At `--evict-at-pct` (default 65%) old `read_file` and tool outputs are replaced
    with an `[output elided to save context - re-run <tool> to retrieve it]`
    placeholder. The tool call itself is
    kept, and the most recent `--compact-keep-tools` results plus the verbatim tail
    stay intact.
 2. The same pass drops duplicate `read_file` outputs, keeping only the latest read
    of a path and line range, and any read of a file edited since.
-3. At `--compact-at-pct` (default 70%, or `compactAtPct` in `~/.config/aigem/settings.json`,
-   50-80) older turns are summarized into a single `<summary>` message, preserving the system
+3. At `--compact-at-pct` (default 75%, or `compactAtPct` in `~/.config/aigem/settings.json`,
+   70-80) older turns are summarized into a single `<summary>` message, preserving the system
    prompt, the original goal, and the most recent `--compact-keep-turns` messages verbatim.
 
 `/compact [instructions]` summarizes on demand; optional instructions tell the

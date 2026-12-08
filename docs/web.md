@@ -480,19 +480,19 @@ and `ticket.closed`. Every change is announced as `ticket.updated`. In the UI,
 
 ## Runs on tickets
 
-"Run" on a runnable ticket creates the worktree `<project dir>/.aigem/worktrees/<TCK-n>` on a
-new branch `aigem/<TCK-n>` from `main` (or `master`) in the ticket's repository, and opens an
-autonomous run whose tools are rooted there. A worktree and branch an earlier run left are
-reused, so a ticket blocked by a restart continues where it stopped. The daemon adds
-`/.aigem/worktrees/` to the repository's `info/exclude` once. The run's first message is the
-ticket, the discussion, its attachments and the rule: call `ticket_done` with a short Markdown
-summary when the work is complete, and never install, deploy, restart or stop aigem or any
-other service. It also says not to use docker, podman or nerdctl, and not to use `rm`: an `rm`
-is a destructive command that waits for a person's approval, even in an autonomous run. Temporary
-files go under `.aigem/tmp/` in the worktree and stay there. The daemon adds `/.aigem/tmp/` to
-the repository's `info/exclude`, so they are never committed or merged. A subticket's run also
-reads the plan it is part of: the parent's text and discussion, including the planner's summary,
-and its sibling subtickets with their status.
+"Run" on a runnable ticket creates the worktree `<project dir>/.aigem/worktrees/<TCK-n>` on a new
+branch `aigem/<TCK-n>` from `main` (or `master`) in the ticket's repository, and opens an autonomous
+run whose tools are rooted there. A worktree and branch an earlier run left are reused, so a ticket
+blocked by a restart continues where it stopped. The daemon adds `/.aigem/worktrees/` to the
+repository's `info/exclude` once. The run's first message is the ticket, the discussion, its
+attachments and the rule: call `ticket_done` with a short Markdown summary when the work is
+complete, and never install, deploy, restart or stop aigem or any other service. It also says not to
+use docker, podman or nerdctl, and that `rm`, `git reset --hard`, `git clean` and other commands
+that delete files or discard work are refused. Temporary files go under `.aigem/tmp/` in the
+worktree and stay there; a file the ticket asks to delete is removed with `git rm`. The daemon adds
+`/.aigem/tmp/` to the repository's `info/exclude`, so they are never committed or merged. A
+subticket's run also reads the plan it is part of: the parent's text and discussion, including the
+planner's summary, and its sibling subtickets with their status.
 
 An autonomous run's `bash` refuses a command that names `systemctl`, `pkill`, `killall`,
 `launchctl`, `make install`, `go install`, `docker`, `podman`, `nerdctl` or `go/bin/aigem`.
@@ -538,7 +538,9 @@ as a new message and the ticket stays `running`. After 5 such continues the next
 the ticket with "Work limit reached", steps to unblock and the run's last message. The count is
 per run and a reply does not reset it. Only the round limit continues: an error, an interrupt,
 a stop, a wall-clock, tool-call or repeated-call limit hit before the round limit, and a
-planner run all end as before.
+planner run all end as before. A round-limit stop that will be continued skips the model's
+wrap-up, since the next turn has the whole history; the last one, which a person reads, keeps
+it.
 
 A blocked ticket keeps its run: typing into it moves the ticket back to `running`. Stopping
 the run blocks the ticket with "stopped by a person", deleting it with "the run was deleted",
@@ -610,15 +612,16 @@ still start. A full daemon (32 live runs) ends the pass. A ticket moved back to 
 its run is still live gets a new run, as with "Run", once that run is not in a turn. Pause
 stops new starts; lowering the slots stops nothing.
 
-A ticket run edits files in its worktree but has no `bash` by default, so it cannot run tests.
-The **Shell** switch on the Tickets screen (`shell` on the project) gives the project's ticket
-runs the `shell` profile: bash runs without asking, and only a command aigem recognises as
-destructive (`rm`, `git reset --hard`, ...) waits for a person. Bash is not held to the
-worktree: it has the daemon's environment (provider keys included), the network and your git
-credentials. Text the agent reads, such as a web page or a planted file, can steer it, so turn
-Shell on only where that risk is acceptable.
-`aigem web --ticket-shell` turns it on for every project (`shellForced`), and the switch then
-shows on and cannot be turned off. Runs already started keep the profile they started with.
+A ticket run edits files in its worktree but has no `bash` by default, so it cannot run tests. The
+**Shell** switch on the Tickets screen (`shell` on the project) gives the project's ticket runs the
+`shell` profile: bash runs without asking. A command aigem recognises as destructive (`rm`, `git
+reset --hard`, ...) is refused at once with what to do instead, since nobody waits on the run to
+approve it; a chat run still asks. A path outside the worktree is refused too. Bash is not held to
+the worktree: it has the daemon's environment (provider keys included), the network and your git
+credentials. Text the agent reads, such as a web page or a planted file, can steer it, so turn Shell
+on only where that risk is acceptable. `aigem web --ticket-shell` turns it on for every project
+(`shellForced`), and the switch then shows on and cannot be turned off. Runs already started keep
+the profile they started with.
 
 ## Runs
 

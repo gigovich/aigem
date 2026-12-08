@@ -129,6 +129,8 @@ type Spec struct {
 	// session's, because zero there switches auto-compaction off rather than
 	// selecting a default.
 	Compact agent.CompactConfig
+	// WrapUp, when set, says whether a turn the round budget stops asks the model for a wrap-up.
+	WrapUp func() bool
 
 	// OnRetry reports a provider call being retried, so the wait reads as a wait
 	// rather than as a hang. It is called from the goroutine running the turn,
@@ -291,6 +293,9 @@ func NewSession(spec Spec) *Session {
 		RebuildSystem: spec.RebuildSystem,
 		StartContext:  startContext,
 		NewAgent: func(confirm agent.ConfirmFunc) *agent.Agent {
+			if spec.Mode == ModeAutonomous {
+				confirm = unattended(confirm)
+			}
 			if spec.Agents != nil {
 				reg.Register(agent.NewTaskTool(stream, reg, spec.Temp, confirm, spec.Agents, spec.Project))
 			}
@@ -309,6 +314,7 @@ func NewSession(spec Spec) *Session {
 			ag := agent.New(stream, reg, spec.Temp, confirm, spec.System)
 			reg.Register(agent.NewTodoTool(ag))
 			ag.SetTurnBudget(spec.Mode.TurnBudget())
+			ag.SetWrapUp(spec.WrapUp)
 			ag.SetHooks(boundHooks)
 			ag.SetCompaction(compact)
 			if spec.Skills != nil {
@@ -321,18 +327,42 @@ func NewSession(spec Spec) *Session {
 	// front-ends; apply the session mode after construction so autonomous runs
 	// cannot inherit persisted grants.
 	reg.SetPathGrants(spec.Mode.PathGrants())
+	if spec.Mode == ModeAutonomous {
+		// Nobody waits on an unattended run: a path outside its root is refused at once
+		// instead of parking the turn on a question its clock keeps running through.
+		reg.SetPathApprover(nil)
+	}
 	return out
 }
 
-// serviceGuard is the bash of an autonomous run: it refuses the commands tools.ServiceBash names,
-// so a ticket run cannot install aigem or restart the daemon that runs it.
+// unattended is an autonomous run's confirmation: a destructive bash command goes straight to
+// serviceGuard, which refuses it with what to do instead, rather than waiting for a person while
+// the turn clock runs.
+func unattended(confirm agent.ConfirmFunc) agent.ConfirmFunc {
+	return func(name string, args json.RawMessage) bool {
+		return tools.IsDestructive(name, args) || confirm(name, args)
+	}
+}
+
+// serviceGuard is the bash of an autonomous run: it refuses the commands tools.DestructiveBash and
+// tools.ServiceBash name, so a ticket run cannot destroy work or restart the daemon that runs it.
 type serviceGuard struct{ tools.Tool }
 
 func (g serviceGuard) Run(ctx context.Context, args json.RawMessage) (string, error) {
 	var a struct {
 		Cmd string `json:"cmd"`
 	}
-	if json.Unmarshal(args, &a) == nil && tools.ServiceBash(a.Cmd) {
+	if json.Unmarshal(args, &a) != nil {
+		return "", errors.New("refused: bash needs a cmd string")
+	}
+	if tools.DestructiveBash(a.Cmd) {
+		return "", errors.New("refused: an autonomous run may not delete files or discard work (rm, " +
+			"git reset --hard, git clean, git restore, git stash drop and similar): nobody is there to " +
+			"approve it. Leave temporary files under " + runTmp + "/. To delete a tracked file the " +
+			"ticket asks to remove, use git rm; to undo a change, edit the file back; to clean build " +
+			"output, use the project's own clean script (npm run clean, make clean, go clean)")
+	}
+	if tools.ServiceBash(a.Cmd) {
 		return "", errors.New("refused: an autonomous run may not install, deploy, restart or stop " +
 			"aigem or any other service, nor run docker, podman or nerdctl (they act as root and leave " +
 			"files nobody can delete); a person does that. Use the tools on PATH instead, or leave it out " +

@@ -20,8 +20,8 @@ func TestCompactAtPctComesFromTheGlobalSettings(t *testing.T) {
 		name, body string
 		want       int
 	}{
-		{"set", `{"compactAtPct": 55, "hooks": {}}`, 55},
-		{"below eviction", `{"compactAtPct": 40}`, DefaultCompactAtPct},
+		{"set", `{"compactAtPct": 72, "hooks": {}}`, 72},
+		{"at eviction", `{"compactAtPct": 65}`, DefaultCompactAtPct},
 		{"above the hard trim", `{"compactAtPct": 95}`, DefaultCompactAtPct},
 		{"not json", `not json`, DefaultCompactAtPct},
 	} {

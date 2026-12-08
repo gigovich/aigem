@@ -31,9 +31,9 @@ func DefaultCompactConfig() CompactConfig {
 	return CompactConfig{
 		Auto:         true,
 		CompactAtPct: config.DefaultCompactAtPct,
-		EvictAtPct:   50,
+		EvictAtPct:   65,
 		KeepTurns:    10,
-		KeepTools:    4,
+		KeepTools:    8,
 	}
 }
 

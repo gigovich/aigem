@@ -349,19 +349,23 @@ func TestATurnWithoutTicketDoneBlocksAndTheNextTurnIsEvaluatedAgain(t *testing.T
 	}
 }
 
-// roundLimit is one turn that uses up its model round budget and then answers the wrap-up.
+// roundLimit is one turn that uses up its model round budget, then answers the wrap-up if it is
+// asked for one: a turn an automatic continue follows is not.
 func roundLimit(wrapUp string) []reply {
 	var out []reply
 	for i := range agent.DefaultBudgetMaxModelRounds {
 		out = append(out, call("list_dir", fmt.Sprintf(`{"path":".","n":%d}`, i)))
 	}
-	return append(out, say(wrapUp))
+	if wrapUp != "" {
+		out = append(out, say(wrapUp))
+	}
+	return out
 }
 
 func TestARunAtItsRoundLimitContinuesByItself(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("big change")
-	f.script.then(roundLimit("Tests are left.")...)
+	f.script.then(roundLimit("")...)
 	f.script.then(edit(filepath.Join(f.worktree(id), "big.txt"), "big\n", done("Finished.")), say("Done."))
 	f.start(id)
 	got := f.next(id, 0)
@@ -386,7 +390,7 @@ func TestAnotherBudgetStopStillBlocks(t *testing.T) {
 func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("pick a database")
-	f.script.then(roundLimit("Tests are left.")...)
+	f.script.then(roundLimit("")...)
 	f.script.then(say("Which database should I use?"))
 	f.start(id)
 	got := f.next(id, 0)
@@ -398,12 +402,14 @@ func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
 func TestARunThatKeepsHittingItsRoundLimitBlocksAfterTheCap(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("endless change")
-	for i := range maxAutoContinues + 1 {
-		f.script.then(roundLimit(fmt.Sprintf("Still left %d.", i))...)
+	for range maxAutoContinues {
+		f.script.then(roundLimit("")...)
 	}
+	last := "Still left: tests."
+	f.script.then(roundLimit(last)...)
 	f.start(id)
 	got := f.next(id, 0)
-	c, last := lastComment(got), fmt.Sprintf("Still left %d.", maxAutoContinues)
+	c := lastComment(got)
 	if got.Status != TicketBlocked || len(got.Comments) != 1 || !strings.Contains(c, "Work limit reached") ||
 		!strings.Contains(c, "**To unblock:**") || !strings.HasSuffix(c, last) || f.script.left() != 0 {
 		t.Fatalf("ticket = %s, %d comments, %q", got.Status, len(got.Comments), c)
@@ -1067,5 +1073,37 @@ func TestARunsTemporaryDirectoryIsIgnoredInItsWorktree(t *testing.T) {
 	}
 	if !strings.Contains(ticketRule, runTmp+"/") || !strings.Contains(ticketRule, "docker") {
 		t.Errorf("the ticket rule does not name %s or docker", runTmp)
+	}
+}
+
+func TestAnUnattendedRunIsRefusedADeletionInsteadOfWaitingForAPerson(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	shell := true
+	if _, err := f.projects.SetDispatch(f.project, nil, nil, &shell); err != nil {
+		t.Fatal(err)
+	}
+	id := f.ready("keep notes")
+	f.script.then(call("bash", `{"cmd":"echo notes > notes.txt"}`), call("bash", `{"cmd":"rm -f notes.txt"}`),
+		done("Kept notes."), say("Finished."))
+	v := f.start(id)
+	if got := f.next(id, 0); got.Status != TicketDone {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+	evs, err := f.runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := false
+	for _, ev := range evs {
+		if ev.Kind == uisession.KindApprovalRequest {
+			t.Fatalf("an unattended run asked a person: %+v", ev)
+		}
+		refused = refused || strings.Contains(ev.Text, "may not delete files")
+	}
+	if !refused {
+		t.Error("the model was not told why rm was refused")
+	}
+	if _, err := os.Stat(filepath.Join(f.repo, "notes.txt")); err != nil {
+		t.Errorf("the refused rm removed notes.txt: %v", err)
 	}
 }

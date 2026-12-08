@@ -225,9 +225,9 @@ func main() {
 	compactAuto := flag.Bool("compact-auto", true, "enable automatic context compaction")
 	compactAtPct := flag.Int("compact-at-pct", config.CompactAtPct(),
 		"context % at which to summarize (stage 3); compactAtPct in settings.json sets the default")
-	evictAtPct := flag.Int("evict-at-pct", 50, "context % at which to evict old tool output (stage 1+2)")
+	evictAtPct := flag.Int("evict-at-pct", 65, "context % at which to evict old tool output (stage 1+2)")
 	keepTurns := flag.Int("compact-keep-turns", 10, "recent user turns kept verbatim across summarization")
-	keepTools := flag.Int("compact-keep-tools", 4, "recent tool results kept verbatim during eviction")
+	keepTools := flag.Int("compact-keep-tools", 8, "recent tool results kept verbatim during eviction")
 	turnTimeout := flag.Duration("turn-timeout", agent.DefaultBudgetMaxDuration, "wall-clock budget for one -p turn (0 disables)")
 	maxModelRounds := flag.Int("max-model-rounds", agent.DefaultBudgetMaxModelRounds, "max model rounds for one -p turn (0 disables)")
 	maxToolCalls := flag.Int("max-tool-calls", agent.DefaultBudgetMaxToolCalls, "max tool calls for one -p turn (0 disables)")

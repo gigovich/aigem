@@ -75,7 +75,7 @@ func scriptedOpen(s *scripted, dir string) OpenRun {
 			return nil, Opened{}, err
 		}
 		sess := NewSession(Spec{Mode: req.Mode, Profile: req.Profile, Tools: reg, Backend: llm.NewRef(s),
-			Title: req.Title})
+			Title: req.Title, WrapUp: req.WrapUp})
 		return sess, Opened{Model: "test/model", Root: root}, nil
 	}
 }

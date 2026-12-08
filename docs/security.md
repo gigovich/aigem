@@ -38,21 +38,23 @@ commands (`rm`, `git reset --hard`, `git clean`, ...) are still denied.
 catastrophic hard-deny patterns are blocked by the `bash` tool itself.
 
 A ticket's run in `aigem web` uses `workspace-write`, or `shell` when its project turns
-**Shell** on or the daemon runs with `--ticket-shell`. Commands recognised as destructive are not
-denied but wait for a person; every other command runs without asking, with the daemon's
-environment and network.
+**Shell** on or the daemon runs with `--ticket-shell`. Commands recognised as destructive are
+refused at once, with what to do instead (`.aigem/tmp/` for temporary files, `git rm` for a file
+the ticket deletes); nobody is there to approve them, and a wait would only run out the turn's
+clock. A path outside the worktree is refused the same way. Every other command runs without
+asking, with the daemon's environment and network.
 
 ### Turn budgets
 
-Unattended turns also carry runaway budgets: 20 minutes wall-clock, 40 model
-rounds, 120 tool calls, and 8 identical tool calls. Exhausting one ends the turn
-with a final answer and a notice. Hitting the **model-round** cap asks the model
-for a short wrap-up - what it did and what is left - and returns that; the other
-three return a canned `Budget exhausted: ...` line - as does the model-round case
-if the wrap-up call fails. A stop during the wrap-up ends the turn as
-interrupted. A ticket run continues by itself after the model-round cap,
-at most 5 times, so at most 240 rounds without a reply (see
-[runs on tickets](web.md#runs-on-tickets)).
+Unattended turns also carry runaway budgets: 20 minutes wall-clock, 40 model rounds, 120 tool calls,
+and 8 identical tool calls. Exhausting one ends the turn with a final answer and a notice. Hitting
+the **model-round** cap asks the model for a short wrap-up - what it did and what is left - and
+returns that; the other three return a `Budget exhausted: ...` status - as does the model-round case
+if the wrap-up call fails or is empty. The status lists the rounds and tool calls of the turn, the
+todo list's progress and the last three tool calls. A ticket run that will be continued skips the
+wrap-up and returns the status at once. A stop during the wrap-up ends the turn as interrupted. A
+ticket run continues by itself after the model-round cap, at most 5 times, so at most 240 rounds
+without a reply (see [runs on tickets](web.md#runs-on-tickets)).
 
 For `-p`, tune them with `--turn-timeout`, `--max-model-rounds`,
 `--max-tool-calls`, and `--max-repeat-tool-calls`, or set a value to `0` to

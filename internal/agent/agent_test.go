@@ -523,6 +523,46 @@ func TestModelRoundBudgetFallsBackWhenWrapUpFails(t *testing.T) {
 	}
 }
 
+func TestAFailedWrapUpLeavesAStatusOfTheTurn(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(roundWrapFailClient{}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	ag.setTodos([]TodoItem{{Text: "write it", Status: TodoCompleted}, {Text: "test it", Status: TodoInProgress}})
+	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Model rounds: 2, tool calls: 2", "Todo: 1 of 2 done; in progress: test it",
+		"Last tool calls: `list_dir {\"path\":\".\"}`"} {
+		if !strings.Contains(ans, want) {
+			t.Errorf("status lacks %q:\n%s", want, ans)
+		}
+	}
+}
+
+func TestARoundStopThatWillBeContinuedSkipsTheWrapUp(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &roundSummaryClient{}
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	ag.SetWrapUp(func() bool { return false })
+	var stopped string
+	ans, err := ag.Run(context.Background(), "implement the ticket",
+		Events{OnBudgetExhausted: func(r string) { stopped = r }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.wrapUps != 0 || !strings.Contains(ans, "Budget exhausted") || !strings.HasPrefix(stopped, RoundBudgetReason) {
+		t.Fatalf("wrapUps = %d, stopped = %q, ans = %q", fc.wrapUps, stopped, ans)
+	}
+}
+
 // cancelOnWrapUpClient loops on tools and cancels the turn when it is asked for the wrap-up.
 type cancelOnWrapUpClient struct{ cancel context.CancelFunc }
 

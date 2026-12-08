@@ -33,9 +33,9 @@ import (
 // percent is shared instead, through compactAtPct in settings.json.
 const (
 	webTemp         = 0.3
-	webEvictAt      = 50
+	webEvictAt      = 65
 	webKeepTurns    = 10
-	webKeepTools    = 4
+	webKeepTools    = 8
 	webCompactAuto  = true
 	webRunTableName = "runs.json"
 )
@@ -127,6 +127,7 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 	sess := runner.NewSession(runner.Spec{
 		Mode:    req.Mode,
 		Profile: req.Profile,
+		WrapUp:  req.WrapUp,
 		Tools:   reg,
 		Backend: backendRef,
 		Models:  models,

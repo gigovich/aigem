@@ -1065,8 +1065,19 @@ func TestAnAutonomousShellRefusesToTouchServices(t *testing.T) {
 	if _, err := bash.Run(context.Background(), deploy); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("a deploy ran: %v", err)
 	}
+	for _, cmd := range []string{"rm -f a.txt", "git reset --hard", "git clean -fd", "docker run x"} {
+		args, _ := json.Marshal(map[string]string{"cmd": cmd})
+		if _, err := bash.Run(context.Background(), args); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Errorf("%q ran: %v", cmd, err)
+		}
+	}
 	out, err := bash.Run(context.Background(), json.RawMessage(`{"cmd":"echo fine"}`))
 	if err != nil || !strings.Contains(out, "fine") {
 		t.Fatalf("a plain command was refused: %q %v", out, err)
+	}
+	read, _ := s.Tools.Get("read_file")
+	outside, _ := json.Marshal(map[string]string{"path": filepath.Join(t.TempDir(), "x")})
+	if _, err := read.Run(context.Background(), outside); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Errorf("a path outside the root was not refused at once: %v", err)
 	}
 }

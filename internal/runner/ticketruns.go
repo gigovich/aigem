@@ -27,8 +27,10 @@ import (
 const runTmp = ".aigem/tmp"
 
 const ticketRule = "Work in this worktree. Never install, deploy, restart or stop aigem or any other " +
-	"service: a person does that after the merge. Do not use docker, podman or nerdctl. Do not use rm: it " +
-	"waits for a person. Put temporary files under " + runTmp + "/, which git ignores, and leave them there. " +
+	"service: a person does that after the merge. Do not use docker, podman or nerdctl. rm, git reset " +
+	"--hard, git clean and other commands that delete files or discard work are refused. Put temporary files " +
+	"under " + runTmp + "/, which git ignores, and leave them there. Delete a file the ticket asks to remove " +
+	"with git rm. " +
 	"When the work is complete, call ticket_done with a short Markdown summary. If you are stuck or need a " +
 	"decision, stop without calling it and make your last message " +
 	"only this, in Markdown:\n\n**Blocked:** <why, in one sentence>\n\n**To unblock:**\n" +
@@ -105,7 +107,13 @@ type ticketRun struct {
 	// roundLimit marks a turn the model round budget stopped; continues counts the automatic
 	// continues it led to.
 	roundLimit bool
-	continues  int
+	continues  atomic.Int32
+}
+
+// wrapUp says whether a round-limit stop asks the model for a wrap-up: only when no automatic
+// continue follows, since the next turn has the whole history and a person reads only the last.
+func (tr *ticketRun) wrapUp() bool {
+	return tr.summary.Load() != nil || tr.continues.Load() >= maxAutoContinues
 }
 
 func (tr *ticketRun) record(summary string) { tr.summary.Store(&summary) }
@@ -197,6 +205,7 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 		TicketID: id, Worktree: pl.worktree, Branch: pl.branch, Profile: profile,
 		Tools:  []tools.Tool{newTicketDone(tr.record)},
 		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },
+		WrapUp: tr.wrapUp,
 	})
 	if err != nil {
 		tr.cancel()
@@ -509,7 +518,7 @@ const maxAutoContinues = 5
 // ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person
 // started in between takes the message in; ErrBusy, when that turn just ended, leaves it to them.
 func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
-	if tr.continues >= maxAutoContinues {
+	if tr.continues.Load() >= maxAutoContinues {
 		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** Work limit reached - the run "+
 			"kept stopping at its round limit without finishing.\n\n**To unblock:**\n"+
 			"1. Read what is left in the run's last message below.\n"+
@@ -517,13 +526,13 @@ func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 			"**The run's last message:**\n\n"+lastWords(ev), false)
 		return
 	}
-	n := tr.continues + 1
+	n := tr.continues.Load() + 1
 	text := fmt.Sprintf("Automatic continue (%d of %d): this turn reached its work limit. Go on from "+
 		"where you stopped and finish the ticket. Call ticket_done when the work is complete.",
 		n, maxAutoContinues)
 	switch err := t.runs.Apply(tr.run, RunOp{Op: OpSubmit, Text: text}); {
 	case err == nil:
-		tr.continues = n
+		tr.continues.Store(n)
 	case !errors.Is(err, uisession.ErrBusy):
 		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "the run could not be continued: "+err.Error(), false)
 	}
