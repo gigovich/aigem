@@ -349,23 +349,19 @@ func TestATurnWithoutTicketDoneBlocksAndTheNextTurnIsEvaluatedAgain(t *testing.T
 	}
 }
 
-// roundLimit is one turn that uses up its model round budget, then answers the wrap-up if it is
-// asked for one: a turn an automatic continue follows is not.
-func roundLimit(wrapUp string) []reply {
+// reading is n rounds that each read something new and change nothing.
+func reading(n int) []reply {
 	var out []reply
-	for i := range agent.DefaultBudgetMaxModelRounds {
+	for i := range n {
 		out = append(out, call("list_dir", fmt.Sprintf(`{"path":".","n":%d}`, i)))
-	}
-	if wrapUp != "" {
-		out = append(out, say(wrapUp))
 	}
 	return out
 }
 
-func TestARunAtItsRoundLimitContinuesByItself(t *testing.T) {
+func TestARunGoesOnPastTheOldFortyRoundsInOneTurn(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("big change")
-	f.script.then(roundLimit("")...)
+	f.script.then(reading(agent.DefaultBudgetMaxModelRounds + 10)...)
 	f.script.then(edit(filepath.Join(f.worktree(id), "big.txt"), "big\n", done("Finished.")), say("Done."))
 	f.start(id)
 	got := f.next(id, 0)
@@ -390,7 +386,7 @@ func TestAnotherBudgetStopStillBlocks(t *testing.T) {
 func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("pick a database")
-	f.script.then(roundLimit("")...)
+	f.script.then(say(""), say(""))
 	f.script.then(say("Which database should I use?"))
 	f.start(id)
 	got := f.next(id, 0)
@@ -399,20 +395,31 @@ func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
 	}
 }
 
-func TestARunThatKeepsHittingItsRoundLimitBlocksAfterTheCap(t *testing.T) {
+func TestARunThatMakesNoProgressBlocksWithItsWrapUp(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
-	id := f.ready("endless change")
-	for range maxAutoContinues {
-		f.script.then(roundLimit("")...)
-	}
+	id := f.ready("endless reading")
 	last := "Still left: tests."
-	f.script.then(roundLimit(last)...)
+	f.script.then(reading(agent.RunBudgetMaxIdleRounds)...)
+	f.script.then(say(last))
+	f.start(id)
+	got := f.next(id, 0)
+	if c := lastComment(got); got.Status != TicketBlocked || c != last || f.script.left() != 0 {
+		t.Fatalf("ticket = %s, %q, %d replies left", got.Status, c, f.script.left())
+	}
+}
+
+func TestARunThatKeepsAnsweringEmptyBlocksAfterTheCap(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("quiet change")
+	for range maxAutoContinues + 1 {
+		f.script.then(say(""), say(""))
+	}
 	f.start(id)
 	got := f.next(id, 0)
 	c := lastComment(got)
-	if got.Status != TicketBlocked || len(got.Comments) != 1 || !strings.Contains(c, "Work limit reached") ||
-		!strings.Contains(c, "**To unblock:**") || !strings.HasSuffix(c, last) || f.script.left() != 0 {
-		t.Fatalf("ticket = %s, %d comments, %q", got.Status, len(got.Comments), c)
+	if got.Status != TicketBlocked || !strings.Contains(c, "empty answer") || !strings.Contains(c, "**To unblock:**") ||
+		f.script.left() != 0 {
+		t.Fatalf("ticket = %s, %q, %d replies left", got.Status, c, f.script.left())
 	}
 }
 

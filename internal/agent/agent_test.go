@@ -546,26 +546,6 @@ func TestAFailedWrapUpLeavesAStatusOfTheTurn(t *testing.T) {
 	}
 }
 
-func TestARoundStopThatWillBeContinuedSkipsTheWrapUp(t *testing.T) {
-	reg, err := tools.NewRegistry(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fc := &roundSummaryClient{}
-	ag := New(fc, reg, 0.3, nil, "")
-	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
-	ag.SetWrapUp(func() bool { return false })
-	var stopped string
-	ans, err := ag.Run(context.Background(), "implement the ticket",
-		Events{OnBudgetExhausted: func(r string) { stopped = r }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fc.wrapUps != 0 || !strings.Contains(ans, "Budget exhausted") || !strings.HasPrefix(stopped, RoundBudgetReason) {
-		t.Fatalf("wrapUps = %d, stopped = %q, ans = %q", fc.wrapUps, stopped, ans)
-	}
-}
-
 // cancelOnWrapUpClient loops on tools and cancels the turn when it is asked for the wrap-up.
 type cancelOnWrapUpClient struct{ cancel context.CancelFunc }
 
@@ -912,5 +892,74 @@ func TestAnEmptyReplyIsNudgedOnceNotTakenAsTheAnswer(t *testing.T) {
 	ans, err = New(silent, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
 	if err != nil || ans != "" || silent.calls != 2 {
 		t.Fatalf("a second empty reply must end the turn: ans = %q, err = %v, calls = %d", ans, err, silent.calls)
+	}
+}
+
+func listDir(id string) llm.Message { return call(id, "list_dir", `{"path":"."}`) }
+
+func TestTheRoundBudgetCountsTheWholeRunNotEachTurn(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &scriptClient{replies: []llm.Message{listDir("a"), asst("first turn done"), listDir("b"), asst("wrapped")}}
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 3})
+	if ans, err := ag.Run(context.Background(), "one", Events{}); err != nil || ans != "first turn done" {
+		t.Fatalf("first turn = %q, %v", ans, err)
+	}
+	var stopped string
+	ans, err := ag.Run(context.Background(), "two", Events{OnBudgetExhausted: func(r string) { stopped = r }})
+	if err != nil || ans != "wrapped" || !strings.HasPrefix(stopped, RoundBudgetReason) {
+		t.Fatalf("second turn = %q, %v, stopped %q", ans, err, stopped)
+	}
+}
+
+func TestARepeatedCallIsWarnedAtFiveAndAnEditStartsTheCountAgain(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replies []llm.Message
+	for i := range repeatWarnAt {
+		replies = append(replies, listDir(fmt.Sprint("a", i)))
+	}
+	replies = append(replies, call("w", "write_file", `{"path":"x.txt","content":"x"}`))
+	for i := range DefaultBudgetMaxRepeatedToolCalls {
+		replies = append(replies, listDir(fmt.Sprint("b", i)))
+	}
+	fc := &scriptClient{replies: append(replies, asst("done"))}
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: DefaultBudgetMaxRepeatedToolCalls})
+	ans, err := ag.Run(context.Background(), "go", Events{})
+	if err != nil || ans != "done" {
+		t.Fatalf("answer = %q, %v: an edit must start the repeat count again", ans, err)
+	}
+	warned := 0
+	for _, m := range ag.Messages() {
+		if m.Role == llm.RoleTool && strings.Contains(m.Content, "exact call 5 times") {
+			warned++
+		}
+	}
+	if warned != 2 {
+		t.Fatalf("warned %d times, want once before and once after the edit", warned)
+	}
+}
+
+func TestARunWithoutAnEditForTooManyRoundsStops(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &scriptClient{replies: []llm.Message{
+		listDir("a"), listDir("b"), call("w", "write_file", `{"path":"x.txt","content":"x"}`),
+		listDir("c"), listDir("d"), listDir("e"), asst("wrapped"),
+	}}
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxIdleRounds: 3})
+	var stopped string
+	ans, err := ag.Run(context.Background(), "go", Events{OnBudgetExhausted: func(r string) { stopped = r }})
+	if err != nil || ans != "wrapped" || !strings.HasPrefix(stopped, "no progress") || fc.calls != 7 {
+		t.Fatalf("answer = %q, %v, stopped %q after %d calls", ans, err, stopped, fc.calls)
 	}
 }

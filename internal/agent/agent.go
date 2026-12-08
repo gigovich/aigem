@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gigovich/aigem/internal/hooks"
 	"github.com/gigovich/aigem/internal/llm"
@@ -145,11 +146,11 @@ type Agent struct {
 	failedEdits map[string]string
 	guardTrips  int
 
-	// budget bounds one user turn when a front-end opts in (an unattended run).
-	budget TurnBudget
-	// wrapUp, when set, says whether a turn the round budget stops asks the model for a wrap-up.
-	// A front-end that will send the run on at once answers no: the next turn has the history.
-	wrapUp func() bool
+	// budget bounds an unattended session when a front-end opts in; rounds and started count
+	// toward it across turns.
+	budget  TurnBudget
+	rounds  int
+	started time.Time
 
 	// Compaction policy and state (all guarded by mu).
 	compact    CompactConfig
@@ -184,9 +185,6 @@ func (a *Agent) SetHooks(r *hooks.Runner) { a.hooks = r }
 // SetTurnBudget configures per-turn runaway protection. A zero budget keeps the
 // existing unbounded interactive behavior.
 func (a *Agent) SetTurnBudget(b TurnBudget) { a.budget = b }
-
-// SetWrapUp installs the check budgetStop consults before it asks the model for a wrap-up.
-func (a *Agent) SetWrapUp(fn func() bool) { a.wrapUp = fn }
 
 // fireHooks runs the event's hooks (if any) and surfaces any system message or
 // non-blocking notices to the UI, returning the aggregated decision.
@@ -304,6 +302,7 @@ func (a *Agent) Reset() {
 	a.compactSeq = 0
 	a.tokCache = nil
 	a.served = servedPrompt{}
+	a.rounds, a.started = 0, time.Time{}
 }
 
 // ContextTokens is how many tokens the next request would send: the provider's own count of the
@@ -357,8 +356,11 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	budget := a.budget
 	budgetCtx := false
 	if budget.MaxDuration > 0 {
+		if a.started.IsZero() {
+			a.started = time.Now()
+		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, budget.MaxDuration)
+		ctx, cancel = context.WithDeadline(ctx, a.started.Add(budget.MaxDuration))
 		defer cancel()
 		budgetCtx = true
 	}
@@ -417,8 +419,9 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	// An overflow is retried once after a trim, and an empty reply nudged once a turn.
 	overflowed, nudged := false, false
 	lastPlanSig := "" // plan state at the last auto-continue, to detect no progress
-	modelRounds, toolCalls := 0, 0
+	modelRounds, toolCalls, idleRounds := 0, 0, 0
 	repeatedTools := map[string]int{}
+	seenOutputs := map[string]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
 			if budgetCtx && err == context.DeadlineExceeded {
@@ -432,18 +435,23 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			a.messages = append(a.messages, llm.Message{Role: llm.RoleUser, Content: text})
 			notice(ev, "message delivered mid-turn")
 		}
-		if budget.MaxModelRounds > 0 && modelRounds >= budget.MaxModelRounds {
-			// Loop top: the previous iteration's tool results are already appended, so the
-			// tool_use/tool_result pairing is clean and we can ask for a wrap-up summary instead
-			// of a bare "budget exhausted" line. The tool-call/repeat checks below cannot do this
-			// (they fire before results are appended).
+		// Loop top: the previous iteration's tool results are already appended, so the
+		// tool_use/tool_result pairing is clean and we can ask for a wrap-up summary instead
+		// of a bare "budget exhausted" line. The tool-call/repeat checks below cannot do this
+		// (they fire before results are appended).
+		if budget.MaxModelRounds > 0 && a.rounds >= budget.MaxModelRounds {
 			return a.budgetStop(ctx, ev, fmt.Sprintf("%s (%d)", RoundBudgetReason, budget.MaxModelRounds),
 				modelRounds, toolCalls)
+		}
+		if budget.MaxIdleRounds > 0 && idleRounds >= budget.MaxIdleRounds {
+			return a.budgetStop(ctx, ev, fmt.Sprintf("no progress: no edit and no new command output in %d rounds",
+				budget.MaxIdleRounds), modelRounds, toolCalls)
 		}
 		// A clean turn boundary: all pending tool results from the previous
 		// iteration are appended, so compaction never splits a tool_use pair.
 		a.maybeCompact(ctx, ev)
 		modelRounds++
+		a.rounds++
 		assistant, err := a.call(ctx, defs, ev)
 		if err != nil {
 			if budgetCtx && ctx.Err() == context.DeadlineExceeded {
@@ -452,6 +460,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			if llm.IsContextOverflow(err) && !overflowed {
 				overflowed = true
 				modelRounds--
+				a.rounds--
 				a.shrinkAfterOverflow(ctx, ev)
 				continue
 			}
@@ -546,14 +555,16 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			return a.budgetExhausted(ev, fmt.Sprintf("tool-call budget exhausted (%d)", budget.MaxToolCalls),
 				modelRounds, toolCalls), nil
 		}
+		warn := map[int]bool{}
 		if budget.MaxRepeatedToolCalls > 0 {
-			for _, tc := range assistant.ToolCalls {
+			for i, tc := range assistant.ToolCalls {
 				sig := tc.Function.Name + "\x00" + tc.Function.Arguments
 				repeatedTools[sig]++
 				if repeatedTools[sig] > budget.MaxRepeatedToolCalls {
 					return a.budgetExhausted(ev, "repeated tool-call budget exhausted for "+tc.Function.Name,
 						modelRounds, toolCalls), nil
 				}
+				warn[i] = repeatedTools[sig] == repeatWarnAt && budget.MaxRepeatedToolCalls > repeatWarnAt
 			}
 		}
 		toolCalls += len(assistant.ToolCalls)
@@ -571,7 +582,21 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			ev.OnToolBatch(modelRounds, calls)
 		}
 		results := a.runToolCalls(ctx, assistant.ToolCalls, calls, ev)
+		idleRounds++
 		for i, tc := range assistant.ToolCalls {
+			switch {
+			case deterministicEditTools[tc.Function.Name]:
+				idleRounds = 0
+				clear(repeatedTools)
+			case tc.Function.Name == "bash" && !seenOutputs[results[i]]:
+				seenOutputs[results[i]] = true
+				idleRounds = 0
+			}
+			if warn[i] {
+				results[i] += fmt.Sprintf("\n\n[You have made this exact call %d times since your last edit, so "+
+					"its result will not change. Do something different, or finish. At %d the run stops.]",
+					repeatWarnAt, budget.MaxRepeatedToolCalls+1)
+			}
 			a.messages = append(a.messages, llm.Message{
 				Role:       llm.RoleTool,
 				ToolCallID: tc.ID,
@@ -717,15 +742,11 @@ func (a *Agent) budgetExhausted(ev Events, reason string, rounds, calls int) str
 // budgetStop ends a turn that hit a runaway-protection limit by asking the model for a short
 // wrap-up - what it accomplished and the concrete next steps - so the stop is a usable checkpoint
 // the work can resume from, not a bare "budget exhausted" line. Tools are disabled for this call so
-// it cannot loop further. A front-end whose wrapUp says no skips the call and gets stopStatus at
-// once. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no time left, or a
+// it cannot loop further. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no time left, or a
 // provider error); the wrap-up prompt is dropped in that case so history is not left with an
 // unanswered instruction. Only safe to call at a clean turn boundary (no pending tool_use awaiting
 // its result). A turn cancelled during the wrap-up ends as cancelled.
 func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds, calls int) (string, error) {
-	if a.wrapUp != nil && !a.wrapUp() {
-		return a.budgetExhausted(ev, reason, rounds, calls), nil
-	}
 	notice(ev, "budget reached: "+reason+"; wrapping up this turn.")
 	if ev.OnBudgetExhausted != nil {
 		ev.OnBudgetExhausted(reason)

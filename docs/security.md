@@ -46,19 +46,27 @@ asking, with the daemon's environment and network.
 
 ### Turn budgets
 
-Unattended turns also carry runaway budgets: 20 minutes wall-clock, 40 model rounds, 120 tool calls,
-and 8 identical tool calls. Exhausting one ends the turn with a final answer and a notice. Hitting
-the **model-round** cap asks the model for a short wrap-up - what it did and what is left - and
-returns that; the other three return a `Budget exhausted: ...` status - as does the model-round case
-if the wrap-up call fails or is empty. The status lists the rounds and tool calls of the turn, the
-todo list's progress and the last three tool calls. A ticket run that will be continued, or that
-already called `ticket_done`, skips the wrap-up and returns the status at once. A stop during the
-wrap-up ends the turn as interrupted. A ticket run continues by itself after the model-round cap, at
-most 5 times, so at most 240 rounds without a reply (see [runs on tickets](web.md#runs-on-tickets)).
+Unattended work also carries runaway budgets.
 
-For `-p`, tune them with `--turn-timeout`, `--max-model-rounds`,
-`--max-tool-calls`, and `--max-repeat-tool-calls`, or set a value to `0` to
-disable that budget.
+- **A `-p` turn:** 20 minutes wall-clock, 40 model rounds, 120 tool calls and 8 identical tool
+  calls. Tune them with `--turn-timeout`, `--max-model-rounds`, `--max-tool-calls` and
+  `--max-repeat-tool-calls`, or set a value to `0` to disable that budget.
+- **A ticket run** (implementer or planner): one ceiling for the whole run, 300 model rounds and 2
+  hours from its first turn, plus 8 identical tool calls, and 60 rounds with no progress: no
+  `edit_file` or `write_file` call and no `bash` output not seen before. The longest successful
+  qwen run took 163 rounds and 29 minutes, and its longest stretch without progress 42 rounds.
+  There is no per-turn round or tool-call limit.
+
+Identical tool calls are counted since the last edit, so running the same test again after a
+change is not a repeat. The fifth identical call gets a note in its result: its result will not
+change, do something different. The ninth stops the turn.
+
+Exhausting a budget ends the turn with a final answer and a notice. The **model-round** and
+**no-progress** caps ask the model for a short wrap-up - what it did and what is left - and return
+that; the others return a `Budget exhausted: ...` status - as does a wrap-up that fails or is
+empty. The status lists the rounds and tool calls of the turn, the todo list's progress and the
+last three tool calls. A stop during the wrap-up ends the turn as interrupted. A ticket run that a
+budget stops blocks its ticket (see [runs on tickets](web.md#runs-on-tickets)).
 
 ## The filesystem sandbox
 

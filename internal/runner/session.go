@@ -68,17 +68,17 @@ func (m Mode) CapabilitySubset(profile string) []string {
 }
 
 // TurnBudget returns the runaway-protection policy for a mode. Interactive and
-// unknown modes remain unbounded; autonomous turns use finite conservative
-// defaults so a missing approval or a looping model cannot run forever.
+// unknown modes remain unbounded; an autonomous run (a ticket's implementer or
+// planner) has one ceiling for the whole run and stops when it makes no progress.
 func (m Mode) TurnBudget() agent.TurnBudget {
 	if m != ModeAutonomous {
 		return agent.TurnBudget{}
 	}
 	return agent.TurnBudget{
-		MaxModelRounds:       agent.DefaultBudgetMaxModelRounds,
-		MaxToolCalls:         agent.DefaultBudgetMaxToolCalls,
+		MaxModelRounds:       agent.RunBudgetMaxModelRounds,
 		MaxRepeatedToolCalls: agent.DefaultBudgetMaxRepeatedToolCalls,
-		MaxDuration:          agent.DefaultBudgetMaxDuration,
+		MaxIdleRounds:        agent.RunBudgetMaxIdleRounds,
+		MaxDuration:          agent.RunBudgetMaxDuration,
 	}
 }
 
@@ -129,8 +129,6 @@ type Spec struct {
 	// session's, because zero there switches auto-compaction off rather than
 	// selecting a default.
 	Compact agent.CompactConfig
-	// WrapUp is passed to agent.SetWrapUp.
-	WrapUp func() bool
 
 	// OnRetry reports a provider call being retried, so the wait reads as a wait
 	// rather than as a hang. It is called from the goroutine running the turn,
@@ -314,7 +312,6 @@ func NewSession(spec Spec) *Session {
 			ag := agent.New(stream, reg, spec.Temp, confirm, spec.System)
 			reg.Register(agent.NewTodoTool(ag))
 			ag.SetTurnBudget(spec.Mode.TurnBudget())
-			ag.SetWrapUp(spec.WrapUp)
 			ag.SetHooks(boundHooks)
 			ag.SetCompaction(compact)
 			if spec.Skills != nil {

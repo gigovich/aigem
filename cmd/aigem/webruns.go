@@ -122,7 +122,6 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 	sess := runner.NewSession(runner.Spec{
 		Mode:    req.Mode,
 		Profile: req.Profile,
-		WrapUp:  req.WrapUp,
 		Tools:   reg,
 		Backend: backendRef,
 		Models:  models,

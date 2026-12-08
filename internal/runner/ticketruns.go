@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gigovich/aigem/internal/agent"
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/gitx"
 	"github.com/gigovich/aigem/internal/llm"
@@ -104,16 +103,8 @@ type ticketRun struct {
 
 	mu   sync.Mutex
 	gone bool
-	// roundLimit marks a turn the model round budget stopped; continues counts the automatic
-	// continues it led to.
-	roundLimit bool
-	continues  atomic.Int32
-}
-
-// wrapUp says whether a round-limit stop asks the model for a wrap-up: only when the ticket blocks
-// on it. An automatic continue has the whole history, and a ticket_done summary is delivered as is.
-func (tr *ticketRun) wrapUp() bool {
-	return tr.summary.Load() == nil && tr.continues.Load() >= maxAutoContinues
+	// continues counts the automatic continues after an empty answer.
+	continues atomic.Int32
 }
 
 func (tr *ticketRun) record(summary string) { tr.summary.Store(&summary) }
@@ -205,7 +196,6 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 		TicketID: id, Worktree: pl.worktree, Branch: pl.branch, Profile: profile,
 		Tools:  []tools.Tool{newTicketDone(tr.record)},
 		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },
-		WrapUp: tr.wrapUp,
 	})
 	if err != nil {
 		tr.cancel()
@@ -483,12 +473,8 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 		if _, err := start(tr.project, tr.ticket, tr.run); err != nil {
 			slog.Warn("a ticket run's new turn could not take its ticket back", "ticket", tr.ticket, "err", err)
 		}
-	case uisession.KindBudgetExhausted:
-		tr.roundLimit = strings.HasPrefix(ev.Text, agent.RoundBudgetReason)
 	case uisession.KindTurnEnd:
 		summary := tr.summary.Swap(nil)
-		roundLimit := tr.roundLimit
-		tr.roundLimit = false
 		// Only a turn that holds its ticket running (planning, for a planner) decides; a turn that
 		// could not take the ticket back, or a turn_end delivered twice, finds it in another state.
 		tk, err := t.tickets.Get(tr.project, tr.ticket)
@@ -500,7 +486,7 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary))
 			}
 		case tk.Status != TicketRunning:
-		case summary == nil && (roundLimit || strings.TrimSpace(ev.Text) == "") && !ev.Interrupted && ev.Error == "":
+		case summary == nil && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
 			t.continueOrBlock(tr, ev)
 		case summary == nil || ev.Interrupted || ev.Error != "":
 			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
@@ -510,17 +496,18 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 	}
 }
 
-// maxAutoContinues is how many times a ticket run that stopped at its model round budget, or ended
-// a turn with an empty answer, is sent on by itself before its ticket blocks.
+// maxAutoContinues is how many times a ticket run that ended a turn with an empty answer is sent on
+// by itself before its ticket blocks. A run its budget stopped blocks at once: the budget is the
+// run's, so another turn would stop again.
 const maxAutoContinues = 5
 
-// continueOrBlock sends a run that stopped short (round budget, empty answer) on with a new turn, or blocks its
+// continueOrBlock sends a run that ended with an empty answer on with a new turn, or blocks its
 // ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person
 // started in between takes the message in; ErrBusy, when that turn just ended, leaves it to them.
 func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 	if tr.continues.Load() >= maxAutoContinues {
-		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** Work limit reached - the run "+
-			"kept stopping at its round limit or with an empty answer without finishing.\n\n**To unblock:**\n"+
+		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** the run "+
+			"kept ending its turn with an empty answer without finishing.\n\n**To unblock:**\n"+
 			"1. Read what is left in the run's last message below.\n"+
 			"2. Narrow or split the ticket if the work is too big for one run.\n\n"+
 			"**The run's last message:**\n\n"+lastWords(ev), false)

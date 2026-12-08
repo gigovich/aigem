@@ -90,12 +90,12 @@ func TestModeDerivesAutonomousCapabilityAndBudget(t *testing.T) {
 		t.Fatalf("read-only subset = %v", ro)
 	}
 	if got := runner.ModeAutonomous.TurnBudget(); got != (agent.TurnBudget{
-		MaxModelRounds:       agent.DefaultBudgetMaxModelRounds,
-		MaxToolCalls:         agent.DefaultBudgetMaxToolCalls,
+		MaxModelRounds:       agent.RunBudgetMaxModelRounds,
 		MaxRepeatedToolCalls: agent.DefaultBudgetMaxRepeatedToolCalls,
-		MaxDuration:          agent.DefaultBudgetMaxDuration,
+		MaxIdleRounds:        agent.RunBudgetMaxIdleRounds,
+		MaxDuration:          agent.RunBudgetMaxDuration,
 	}) {
-		t.Fatalf("autonomous turn budget = %+v, want shipped defaults", got)
+		t.Fatalf("autonomous turn budget = %+v, want the run budget", got)
 	}
 }
 
