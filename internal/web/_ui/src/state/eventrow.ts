@@ -31,6 +31,12 @@ export type EventRow = {
   /** The event this row came from, for the rows that can be opened. */
   event: RunEvent
   /**
+   * A bash result: its output carries terminal colour codes, and the row is
+   * drawn with them interpreted rather than shown as `[32m`. Set on the result
+   * rows only - a command's own arguments are never re-interpreted.
+   */
+  ansi?: boolean
+  /**
    * The sequence whose whole body the daemon kept, when this row is the head of
    * a tool result that was trimmed. `blob` is set from the write that kept it
    * and never ahead of it, so a row that admits it was trimmed without
@@ -172,6 +178,7 @@ export function toRow(e: RunEvent): EventRow | null {
         blob: e.blob ? e.seq : undefined,
         level: 1 + sub,
         mono: true,
+        ansi: e.name === 'bash',
       }
     case EventKind.AgentStart:
       return {

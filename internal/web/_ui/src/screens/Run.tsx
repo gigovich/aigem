@@ -46,7 +46,7 @@ export function Run({ run, runId, state, send }: Props) {
   const [follow, setFollow] = useState(true)
   const [detail, setDetail] = useState(true)
   const [view, setView] = useState<'events' | 'changes'>('events')
-  const [blob, setBlob] = useState<number | null>(null)
+  const [blob, setBlob] = useState<{ seq: number; bash: boolean } | null>(null)
   // The tree is a listbox, and a listbox with nothing selectable is a role that
   // promises a keyboard contract it does not keep. Selecting a node narrows the
   // stream to what that agent did.
@@ -195,7 +195,7 @@ export function Run({ run, runId, state, send }: Props) {
             rows={rows}
             follow={follow}
             label="Run events"
-            onOpenBlob={setBlob}
+            onOpenBlob={(seq, bash) => setBlob({ seq, bash })}
             live={
               // The stamp is the last event's, not the wall clock: a component
               // that read the time as it rendered would show a different one
@@ -274,7 +274,7 @@ export function Run({ run, runId, state, send }: Props) {
         )}
       </div>
       {blob !== null && (
-        <BlobDialog runId={runId} seq={blob} onClose={() => setBlob(null)} />
+        <BlobDialog runId={runId} seq={blob.seq} bash={blob.bash} onClose={() => setBlob(null)} />
       )}
     </>
   )
