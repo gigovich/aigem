@@ -888,7 +888,8 @@ func TestAContextOverflowIsTrimmedAndRetriedOnce(t *testing.T) {
 	}
 
 	twice := &scriptClient{errs: []error{overflow, overflow}}
-	if _, err := New(twice, reg, 0.3, nil, "").Run(context.Background(), "go", Events{}); err == nil || twice.calls != 2 {
+	_, err = New(twice, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
+	if err == nil || twice.calls != 2 {
 		t.Fatalf("a second overflow in a row must end the turn: err = %v, calls = %d", err, twice.calls)
 	}
 }

@@ -534,12 +534,15 @@ func (a *Agent) fitContext(ctx context.Context, ev Events) {
 const overflowPct = 70
 
 // shrinkAfterOverflow cuts the conversation back after the server refused it as too long: every
-// tool result but the newest goes, then the largest contents until it is under overflowPct.
+// tool result but the newest goes, the largest content is halved, and the largest contents go on
+// being halved until it is under overflowPct. The first halving does not trust the count, which the
+// server has just shown to be low.
 func (a *Agent) shrinkAfterOverflow(ctx context.Context, ev Events) {
 	a.mu.Lock()
 	ctxSize := a.compact.CtxSize
 	a.mu.Unlock()
 	a.messages, _ = evictToolResults(a.messages, 1, len(a.messages))
+	a.halveLargest()
 	if ctxSize > 0 {
 		a.truncateLargest(ctx, ctxSize*overflowPct/100)
 	}
@@ -552,22 +555,28 @@ func (a *Agent) shrinkAfterOverflow(ctx context.Context, ev Events) {
 // message is large enough to be worth cutting. It returns whether it changed
 // anything.
 func (a *Agent) truncateLargest(ctx context.Context, budget int) bool {
-	const marker = "\n... [truncated to fit context]"
 	changed := false
-	for a.accurateTokens(ctx) > budget {
-		idx, max := -1, 0
-		for i := 1; i < len(a.messages); i++ {
-			if n := len(a.messages[i].Content); n > max {
-				idx, max = i, n
-			}
-		}
-		if idx < 0 || max < 256 {
-			break
-		}
-		a.messages[idx].Content = strings.ToValidUTF8(a.messages[idx].Content[:max/2], "") + marker
+	for a.accurateTokens(ctx) > budget && a.halveLargest() {
 		changed = true
 	}
 	return changed
+}
+
+// halveLargest cuts the largest message content but the system prompt in half, and reports
+// whether one was large enough to be worth cutting.
+func (a *Agent) halveLargest() bool {
+	const marker = "\n... [truncated to fit context]"
+	idx, max := -1, 0
+	for i := 1; i < len(a.messages); i++ {
+		if n := len(a.messages[i].Content); n > max {
+			idx, max = i, n
+		}
+	}
+	if idx < 0 || max < 256 {
+		return false
+	}
+	a.messages[idx].Content = strings.ToValidUTF8(a.messages[idx].Content[:max/2], "") + marker
+	return true
 }
 
 // Compact is the manual entry point for the /compact command: it always
