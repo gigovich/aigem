@@ -352,7 +352,7 @@ func (c *Client) Tokenize(ctx context.Context, text string) (int, error) {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Tokens == nil {
 		c.noTokenize.Store(true)
-		return 0, fmt.Errorf("llm: tokenize answered without tokens: %v", err)
+		return 0, errors.New("llm: tokenize answered without tokens")
 	}
 	return len(out.Tokens), nil
 }

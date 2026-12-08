@@ -597,6 +597,12 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 // call streams one assistant turn with the given tool definitions, relaying
 // content and reasoning deltas to the UI.
 func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Message, error) {
+	// A call without tools (a wrap-up, a forced answer) sends no schemas, so it does not stand for
+	// the next request of the turn, which does.
+	if len(defs) > 0 {
+		schemas, _ := json.Marshal(defs)
+		a.toolTokens = len(schemas) / 3
+	}
 	a.fitContext(ctx, ev)
 	var used llm.Usage
 	sent := servedPrompt{msgs: len(a.messages), bytes: promptBytes(a.messages), model: a.modelRef()}
@@ -608,15 +614,9 @@ func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Messa
 			ev.OnReasoning(e.Reasoning)
 		}
 	})
-	// A call without tools (a wrap-up, a forced answer) sent no schemas, so it does not stand for
-	// the next request of the turn, which does.
-	if len(defs) > 0 {
-		schemas, _ := json.Marshal(defs)
-		a.toolTokens = len(schemas) / 3
-		if used.InputTokens > 0 {
-			sent.tokens = used.InputTokens
-			a.served = sent
-		}
+	if len(defs) > 0 && used.InputTokens > 0 {
+		sent.tokens = used.InputTokens
+		a.served = sent
 	}
 	return msg, err
 }

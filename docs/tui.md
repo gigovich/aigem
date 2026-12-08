@@ -102,10 +102,10 @@ The used tokens are the provider's own count of the last request (`prompt_tokens
 the tool schemas) plus an estimate for what was added since. When a rewrite makes that count stale,
 or a provider reports none, aigem counts with the server's `/tokenize` (a local server, or any
 provider with no auth that has the endpoint), else it estimates: 2.5 bytes a token for tool output
-and 3 for everything else, measured on qwen. The status bar shows the same number. If the server
-still refuses a request as longer than the window, aigem drops every tool result but the newest,
-halves the largest message, cuts the largest ones to 70% of the window and retries; a second
-overflow in a row ends the turn.
+and 3 for everything else, measured on qwen. The status bar shows the same count, estimated without
+`/tokenize`. If the server still refuses a request as longer than the window, aigem drops every tool
+result but the newest, halves the largest message, cuts the largest ones to 70% of the window and
+retries; a second overflow in a row ends the turn.
 
 A reply with neither text nor a tool call (a reasoning model that spent its whole answer on
 thinking) is not taken as the answer: aigem asks once, in the same turn, for one step or the
