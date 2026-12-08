@@ -9,7 +9,7 @@
  */
 
 import { api, ApiError } from '@/lib/api'
-import { getRoute, navigate } from '@/lib/route'
+import { format, getRoute, navigate } from '@/lib/route'
 import type { Route } from '@/lib/route'
 import { connectControl } from '@/lib/control'
 import type { ControlState } from '@/lib/control'
@@ -228,9 +228,21 @@ export function selectProject(id: string) {
     return
   }
   setProject(id)
+  const to = afterSwitch(getRoute(), id)
+  if (to && format(to) !== format(getRoute())) navigate(to)
   void refresh.skills()
   void refresh.commands()
   void refresh.tickets()
+}
+
+/** Where a screen showing one project's item goes when another project is chosen. */
+function afterSwitch(route: Route, project: string): Route | undefined {
+  if (route.screen === 'settings') return { screen: 'settings', id: project }
+  if (route.screen === 'task') return { screen: 'tickets' }
+  if ((route.screen === 'run' || route.screen === 'chat' || route.screen === 'skills') && route.id) {
+    return { screen: route.screen === 'skills' ? 'skills' : 'chat' }
+  }
+  return undefined
 }
 
 /** Read the projects, and what the selection scopes when the read moved it. */

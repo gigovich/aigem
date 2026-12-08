@@ -644,3 +644,25 @@ test('switching the project moves the project-bound screens with it', async () =
   await user.selectOptions(await picker(), 'work')
   expect(window.location.pathname).toBe('/chat')
 })
+
+test('a project added from another project page leaves that page', async () => {
+  const user = userEvent.setup()
+  const THING: Project = { id: 'PRJ-2', name: 'thing', dir: '/home/dev/thing' }
+  const listed = [...PROJECTS]
+  await mountApp({
+    projects: PROJECTS,
+    path: '/settings/PRJ-0',
+    routes: {
+      '/api/projects': () => new Response(JSON.stringify(listed), { status: 200 }),
+      'POST /api/projects': () => {
+        listed.push(THING)
+        return new Response(JSON.stringify(THING), { status: 201 })
+      },
+    },
+  })
+  await user.click(await screen.findByRole('button', { name: 'New project' }))
+  const dialog = await screen.findByRole('dialog', { name: 'New project' })
+  await user.click(await within(dialog).findByRole('button', { name: /^thing/ }))
+  await user.click(within(dialog).getByRole('button', { name: 'Add project' }))
+  await waitFor(() => expect(window.location.pathname).toBe('/settings/PRJ-2'))
+})

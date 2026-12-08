@@ -263,10 +263,10 @@ async function openTask(
     meta: META_TICKETS,
     projects: [HOME_PROJECT, PRJ],
     path: `/task/${id}`,
+    project: 'PRJ-1',
     runs,
     routes: { '/api/projects/PRJ-1/tickets': () => json(tickets), ...routes },
   })
-  act(() => selectProject('PRJ-1'))
   await screen.findByRole('heading', { level: 1, name: tickets.find((t) => t.id === id)!.title })
   return h
 }
@@ -376,8 +376,7 @@ test('an old ticket without attachments shows no empty block', async () => {
 })
 
 test('an unknown ticket says so', async () => {
-  await mountApp({ meta: META_TICKETS, projects: [HOME_PROJECT, PRJ], path: '/task/TCK-99' })
-  act(() => selectProject('PRJ-1'))
+  await mountApp({ meta: META_TICKETS, projects: [HOME_PROJECT, PRJ], path: '/task/TCK-99', project: 'PRJ-1' })
   expect(await screen.findByText('No such ticket.')).toBeInTheDocument()
 })
 
@@ -387,9 +386,9 @@ test('a deep link waits for the first read before saying a ticket is missing', a
     meta: META_TICKETS,
     projects: [HOME_PROJECT, PRJ],
     path: '/task/TCK-99',
+    project: 'PRJ-1',
     routes: { '/api/projects/PRJ-1/tickets': () => new Promise<Response>((r) => (answer = r)) },
   })
-  act(() => selectProject('PRJ-1'))
   expect(await screen.findByText('Loading tickets…')).toBeInTheDocument()
   expect(screen.queryByText('No such ticket.')).not.toBeInTheDocument()
   await act(() => Promise.resolve(answer(json(PLAN))))

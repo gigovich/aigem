@@ -20,6 +20,8 @@ export type Daemon = {
   meta?: Partial<Meta>
   runs?: Run[]
   projects?: Project[]
+  /** The project a returning page had chosen, as the page saved it. */
+  project?: string
   models?: Model[]
   skills?: Skills
   commands?: Command[]
@@ -123,6 +125,7 @@ export function installDaemon(daemon: Daemon = {}): Harness {
   window.history.replaceState(null, '', daemon.path ?? '/')
   Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
   window.localStorage.removeItem('aigem.project')
+  if (daemon.project) window.localStorage.setItem('aigem.project', daemon.project)
   store.set(initialState())
   setInspectorContent(null)
 
