@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func run(t *testing.T, r *Registry, name string, args map[string]any) (string, error) {
@@ -847,5 +848,16 @@ func TestALongCommandOutputKeepsItsEndsAndItsFailures(t *testing.T) {
 	}
 	if short := "a\nb\n"; cutMiddle(short) != short {
 		t.Error("a short output must not change")
+	}
+}
+
+func TestACutOutputSaysHowManyFailuresDidNotFitAndStaysValidUTF8(t *testing.T) {
+	fails := strings.Repeat("--- FAIL: TestSomethingThatBroke (0.01s)\n", 400)
+	out := cutMiddle(strings.Repeat("a", bashHeadBytes-1) + "ж error here\n" + fails + strings.Repeat("b\n", 8000))
+	if !utf8.ValidString(out) {
+		t.Error("the cut output is not valid UTF-8")
+	}
+	if !strings.Contains(out, "more not shown]") {
+		t.Errorf("the note does not say that failure lines were dropped: %q", out[bashHeadBytes:bashHeadBytes+200])
 	}
 }

@@ -32,8 +32,8 @@ numbers included, cut at a line end; a longer line is cut. A longer file ends wi
 and `offset` (first line, from 1) with `limit` (line count) reads just the part needed.
 
 `bash` output over 16 KB keeps its first 4 KB and last 8 KB. From the cut middle it keeps the lines
-that report a failure (`FAIL`, `panic`, `error`, up to 4 KB), so a long test run never hides one,
-with a note saying how much was cut.
+that report a failure (`FAIL`, `panic`, `error`, up to 4 KB), with a note saying how much was cut
+and how many failure lines did not fit.
 
 `write_file`, `edit_file`, and `bash` prompt for confirmation in the TUI before
 running. For changes to existing files the model uses `edit_file` (exact

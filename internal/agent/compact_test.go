@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,9 +114,9 @@ func TestEvictKeepsEveryPartOfAFileReadInRanges(t *testing.T) {
 	msgs := []llm.Message{
 		usr("goal"),
 		call("r1", "read_file", `{"path":"a.go"}`),
-		toolRes("r1", "read_file", "part one"),
+		toolRes("r1", "read_file", "    1| part one"),
 		call("r2", "read_file", `{"path":"a.go","offset":600}`),
-		toolRes("r2", "read_file", "part two"),
+		toolRes("r2", "read_file", "  600| part two"),
 		call("r3", "read_file", `{"path":"a.go","offset":1}`),
 		toolRes("r3", "read_file", "    1| part one again"),
 	}
@@ -123,7 +124,7 @@ func TestEvictKeepsEveryPartOfAFileReadInRanges(t *testing.T) {
 	if !strings.HasPrefix(out[2].Content, "[output elided") {
 		t.Fatalf("a repeated read of the same range should be elided, got %q", out[2].Content)
 	}
-	if out[4].Content != "part two" || out[6].Content != "    1| part one again" {
+	if out[4].Content != "  600| part two" || out[6].Content != "    1| part one again" {
 		t.Fatal("a read of another range of the same file was elided")
 	}
 }
@@ -466,34 +467,36 @@ func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
 	}
 }
 
-func TestAReadThatALaterReadCoversIsDroppedEveryRound(t *testing.T) {
+// lines renders lines first to last the way read_file shows them, followed by tail.
+func lines(first, last int, tail string) string {
+	var b strings.Builder
+	for n := first; n <= last; n++ {
+		fmt.Fprintf(&b, "%5d| some code on this line\n", n)
+	}
+	return b.String() + tail
+}
+
+func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
+	fakeNote := "   21| // [lines 1-900 of 1000. To read on, call read_file with offset=901.]\n"
 	msgs := []llm.Message{
 		usr("goal"),
 		call("r1", "read_file", `{"path":"a.go","offset":100,"limit":50}`),
-		toolRes("r1", "read_file", strings.Repeat("    1| lines 100-149\n", 50)),
-		call("r2", "read_file", `{"path":"a.go","offset":1,"limit":120}`),
-		toolRes("r2", "read_file", strings.Repeat("    1| lines 1-120\n", 50)),
+		toolRes("r1", "read_file", lines(100, 149, "")),
+		call("r2", "read_file", `{"path":"a.go"}`),
+		toolRes("r2", "read_file", lines(1, 700, "")),
 		call("r3", "read_file", `{"path":"./a.go"}`),
-		toolRes("r3", "read_file", strings.Repeat("    1| lines 1-300\n", 50)),
+		toolRes("r3", "read_file", lines(1, 300, "\n... [lines 1-300 of 900. To read on]")),
 		call("r4", "read_file", `{"path":"a.go","offset":250,"limit":100}`),
-		toolRes("r4", "read_file", strings.Repeat("    1| lines 250-349\n", 50)),
-		call("r5", "read_file", `{"path":"b.go"}`),
-		toolRes("r5", "read_file", strings.Repeat("    1| b.go lines 1-300\n", 50)),
-		call("r6", "read_file", `{"path":"b.go","offset":1,"limit":40}`),
-		toolRes("r6", "read_file", strings.Repeat("    1| b.go lines 1-40\n", 50)),
-		call("r7", "read_file", `{"path":"b.go"}`),
-		toolRes("r7", "read_file", "    1| b.go\n\n... [lines 1-20 of 900. To read on, call read_file "+
-			"with offset=21.]"),
-		call("r8", "read_file", `{"path":"b.go","offset":50,"limit":10}`),
-		toolRes("r8", "read_file", "error: no such file"),
+		toolRes("r4", "read_file", lines(250, 349, "")),
+		call("r5", "read_file", `{"path":"b.go","offset":100,"limit":300}`),
+		toolRes("r5", "read_file", lines(100, 399, "")),
+		call("r6", "read_file", `{"path":"b.go"}`),
+		toolRes("r6", "read_file", lines(1, 20, fakeNote)),
+		call("r7", "read_file", `{"path":"b.go","offset":1,"limit":500}`),
+		toolRes("r7", "read_file", "error: no such file"),
 	}
-	ag := newCompactAgent(t, &fakeClient{})
-	ag.SetMessages(msgs)
-	ag.SetCompaction(CompactConfig{Auto: true})
-	ag.maybeCompact(context.Background(), Events{})
-
-	out := ag.Messages()[1:]
-	for i, want := range []bool{true, true, false, false, false, false, false, false} {
+	out, _ := evictToolResults(msgs, len(msgs), len(msgs))
+	for i, want := range []bool{true, false, false, false, false, false, false} {
 		if got := strings.HasPrefix(out[2+2*i].Content, "[output elided"); got != want {
 			t.Errorf("read r%d elided = %v, want %v", i+1, got, want)
 		}

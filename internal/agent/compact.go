@@ -15,7 +15,6 @@ import (
 	"github.com/gigovich/aigem/internal/hooks"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/session"
-	"github.com/gigovich/aigem/internal/tools"
 )
 
 // CompactConfig controls automatic context compaction. The zero value disables
@@ -36,7 +35,7 @@ type CompactConfig struct {
 func summaryAt(ctxSize int) int { return ctxSize - min(max(16*1024, ctxSize*15/100), ctxSize/4) }
 
 // fitAt is the most a request may hold: the rest of the window is the reply (8192 tokens by
-// default) and a 4k margin, at most 15% of a small window. It is always above summaryAt.
+// default) and a margin: 12k or 1/8 of the window, at most 15% of a small window. It is always above summaryAt.
 func fitAt(ctxSize int) int { return ctxSize - min(max(12*1024, ctxSize/8), ctxSize*15/100) }
 
 // DefaultCompactConfig returns the built-in policy used when no flags override
@@ -91,18 +90,12 @@ func safeBoundary(msgs []llm.Message, keepTurns int) int {
 }
 
 type fileRead struct {
-	path        string
-	first, last int // the lines asked for
-	at          int
+	path string
+	at   int
 }
 
-// covers reports whether r asked for every line o did.
-func (r fileRead) covers(o fileRead) bool {
-	return r.path == o.path && r.first <= o.first && r.last >= o.last
-}
-
-// fileCalls returns each read_file call by tool_call ID, with the lines it asked for and the index
-// of the message that made it, and the index of the last message that edits or writes each path.
+// fileCalls returns each read_file call by tool_call ID, with its path and the index of the message
+// that made it, and the index of the last message that edits or writes each path.
 func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 	reads, edited := map[string]fileRead{}, map[string]int{}
 	for i, m := range msgs {
@@ -118,12 +111,7 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 			p := filepath.Clean(a.Path)
 			switch tc.Function.Name {
 			case "read_file":
-				limit := a.Limit
-				if limit <= 0 {
-					limit = tools.DefaultReadLines
-				}
-				first := max(a.Offset, 1)
-				reads[tc.ID] = fileRead{path: p, first: first, last: first + limit - 1, at: i}
+				reads[tc.ID] = fileRead{path: p, at: i}
 			case "edit_file", "write_file":
 				edited[p] = i
 			}
@@ -133,8 +121,8 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 }
 
 // evictToolResults performs stage 1 (drop tool outputs older than the keepTools
-// window) and stage 2 (drop every read_file output but the latest read of each
-// path and line range, and every read of a path edited since). Results at index
+// window) and stage 2 (drop every read_file output a later read of the same file
+// covers, and every read of a path edited since). Results at index
 // >= protectFrom are kept verbatim, so the recent verbatim tail is never
 // touched. It returns a new slice and an estimate of the characters freed;
 // message structure is preserved (only RoleTool.Content changes), so every
@@ -181,57 +169,46 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	return out, freed
 }
 
-var (
-	readShown = regexp.MustCompile(`^ *\d+\| `)
-	readStop  = regexp.MustCompile(`\[lines \d+-(\d+) of \d+\. To read on`)
-)
+// gutterLine matches the line-number gutter read_file puts on every line it shows.
+var gutterLine = regexp.MustCompile(`(?m)^ *(\d+)\| `)
 
-// coveredReads returns the indexes of read_file results a later read of the same file covers. Only
-// a result that shows the file counts, and only up to the line it stopped at.
+// shownLines returns the first and last line a read_file result shows, from its own gutter, so a
+// read cut by the size cap or by a trim covers only what it really showed. A result that does not
+// start with a gutter (an error, a note, an elided result) shows none.
+func shownLines(s string) (first, last int, ok bool) {
+	m := gutterLine.FindAllStringSubmatchIndex(s, -1)
+	if len(m) == 0 || m[0][0] != 0 {
+		return 0, 0, false
+	}
+	first, _ = strconv.Atoi(s[m[0][2]:m[0][3]])
+	last, _ = strconv.Atoi(s[m[len(m)-1][2]:m[len(m)-1][3]])
+	return first, last, true
+}
+
+// coveredReads returns the indexes of read_file results whose lines a later read of the same file
+// shows too.
 func coveredReads(msgs []llm.Message, reads map[string]fileRead) map[int]bool {
-	var seen []fileRead
+	type shown struct {
+		path        string
+		first, last int
+	}
+	var later []shown
 	out := map[int]bool{}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		r, ok := reads[msgs[i].ToolCallID]
 		if msgs[i].Role != llm.RoleTool || !ok {
 			continue
 		}
-		if slices.ContainsFunc(seen, func(n fileRead) bool { return n.covers(r) }) {
-			out[i] = true
-		}
-		if !readShown.MatchString(msgs[i].Content) {
+		first, last, ok := shownLines(msgs[i].Content)
+		if !ok {
 			continue
 		}
-		if m := readStop.FindStringSubmatch(msgs[i].Content); m != nil {
-			r.last, _ = strconv.Atoi(m[1])
-		}
-		seen = append(seen, r)
+		out[i] = slices.ContainsFunc(later, func(n shown) bool {
+			return n.path == r.path && n.first <= first && n.last >= last
+		})
+		later = append(later, shown{r.path, first, last})
 	}
 	return out
-}
-
-// elideCoveredReads replaces every read_file result a later read covers, which is the same text
-// twice, wherever it is. It returns a new slice and the bytes freed.
-func elideCoveredReads(msgs []llm.Message) ([]llm.Message, int) {
-	reads, _ := fileCalls(msgs)
-	covered := coveredReads(msgs, reads)
-	freed := 0
-	var out []llm.Message
-	for i := range msgs {
-		elided := elidedToolResult(msgs[i].Name)
-		if !covered[i] || len(msgs[i].Content) <= len(elided) {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(msgs)
-		}
-		freed += len(out[i].Content) - len(elided)
-		out[i].Content = elided
-	}
-	if out == nil {
-		return msgs, 0
-	}
-	return out, freed
 }
 
 // summaryPrompt is the instruction handed to the model for stage-3 summarization.
@@ -537,20 +514,14 @@ func messageText(m llm.Message) string {
 }
 
 // maybeCompact runs the auto-compaction cascade at a clean turn boundary. It is
-// a no-op when auto-compaction is off. Every round it drops a read a newer read
-// covers; with a context size, eviction (stage 1+2) runs at EvictAtPct and
-// summarization (stage 3) at summaryAt, unless it is off, as for a subagent.
+// a no-op when auto-compaction is off, without a context size, or below the
+// eviction threshold. Eviction (stage 1+2) runs at EvictAtPct; summarization
+// (stage 3) runs at summaryAt, unless it is off, as for a subagent.
 func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	a.mu.Lock()
 	cfg := a.compact
 	a.mu.Unlock()
-	if !cfg.Auto {
-		return
-	}
-	if msgs, freed := elideCoveredReads(a.messages); freed > 0 {
-		a.messages = msgs
-	}
-	if cfg.CtxSize <= 0 {
+	if !cfg.Auto || cfg.CtxSize <= 0 {
 		return
 	}
 	used := a.accurateTokens(ctx)
@@ -572,7 +543,7 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 }
 
 // fitContext is the hard backstop that guarantees the next request fits the
-// model context window. maybeCompact's percentage cascade protects a recent
+// model context window. maybeCompact's cascade protects a recent
 // verbatim tail, so a single oversized tool result landing in that tail can
 // still push the request past the window. This runs immediately before every
 // model call and will evict, then as a last resort truncate, until the
@@ -652,14 +623,14 @@ func (a *Agent) halveLargest() bool {
 		}
 		return idx, size
 	}
-	idx, max := largest(goal)
-	if max < 256 {
-		idx, max = largest(-1)
+	idx, size := largest(goal)
+	if size < 256 {
+		idx, size = largest(-1)
 	}
-	if idx < 0 || max < 256 {
+	if idx < 0 || size < 256 {
 		return false
 	}
-	a.messages[idx].Content = strings.ToValidUTF8(a.messages[idx].Content[:max/2], "") + marker
+	a.messages[idx].Content = strings.ToValidUTF8(a.messages[idx].Content[:size/2], "") + marker
 	return true
 }
 

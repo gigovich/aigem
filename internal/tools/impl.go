@@ -412,7 +412,7 @@ func (t *bashTool) Name() string       { return "bash" }
 func (t *bashTool) NeedsConfirm() bool { return true }
 func (t *bashTool) Description() string {
 	return "Run a shell command in the working directory and return combined stdout and stderr. Output " +
-		"over 16 KB keeps its start, its end and every line of the middle that reports a failure; " +
+		"over 16 KB keeps its start, its end and up to 4 KB of the middle's failure lines; " +
 		"filter long output yourself (grep, tail, a test's -run) to see the rest."
 }
 
@@ -475,13 +475,26 @@ func cutMiddle(s string) string {
 	head := strings.ToValidUTF8(s[:bashHeadBytes], "")
 	tail := strings.ToValidUTF8(s[len(s)-bashTailBytes:], "")
 	var fails strings.Builder
-	for line := range strings.Lines(s[bashHeadBytes : len(s)-bashTailBytes]) {
-		if failLine.MatchString(line) && fails.Len()+len(line) <= bashFailBytes {
+	dropped := 0
+	for line := range strings.Lines(strings.ToValidUTF8(s[bashHeadBytes:len(s)-bashTailBytes], "")) {
+		switch {
+		case !failLine.MatchString(line):
+		case fails.Len()+len(line) <= bashFailBytes:
 			fails.WriteString(line)
+		default:
+			dropped++
 		}
 	}
-	return fmt.Sprintf("%s\n... [%d bytes cut from the middle; the failure lines among them follow]\n%s"+
-		"... [end of the cut]\n%s", head, len(s)-len(head)-len(tail), fails.String(), tail)
+	cut := len(s) - len(head) - len(tail)
+	if fails.Len() == 0 {
+		return fmt.Sprintf("%s\n... [%d bytes cut from the middle, none of them a failure line]\n%s", head, cut, tail)
+	}
+	more := ""
+	if dropped > 0 {
+		more = fmt.Sprintf(", %d more not shown", dropped)
+	}
+	return fmt.Sprintf("%s\n... [%d bytes cut from the middle; the failure lines among them follow%s]\n%s"+
+		"... [end of the cut]\n%s", head, cut, more, fails.String(), tail)
 }
 
 // ---- grep ----
