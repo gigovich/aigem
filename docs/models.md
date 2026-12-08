@@ -16,6 +16,7 @@ models it ships with, and fills them in when you add one of those.
 
 A model entry may set `"vision": true` when the model reads images. Ticket and planner
 runs then send a ticket's images to it (see `docs/web.md`); without it they only list them.
+No model is marked by default, the built-in ones included.
 
 > A project file may add providers and tweak the models of an existing one, but
 > never its `base_url`, `api`, `auth`, or `headers`. It ships with a

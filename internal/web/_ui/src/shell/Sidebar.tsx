@@ -111,7 +111,7 @@ export function Sidebar({ route, onNewProject }: Props) {
             >
               {!current && <option value="">No project</option>}
               {projects.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} className="text-fg">
                   {p.loadError ? `${p.name} (failed to load)` : p.name}
                 </option>
               ))}

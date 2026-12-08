@@ -768,7 +768,7 @@ func (t *TicketRuns) attached(project string, tk Ticket, model string) ([]runFil
 			add(p.Ticket)
 		}
 	}
-	if len(files) == 0 || !t.vision(model) {
+	if !t.vision(model) {
 		return files, nil
 	}
 	var images []llm.Image
