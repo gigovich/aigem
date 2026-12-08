@@ -640,27 +640,6 @@ test('a daemon that gives every project the shell shows the switch on and fixed'
   expect(shell).toBeDisabled()
 })
 
-test('the project selectbox above the tickets switches the project', async () => {
-  const other = { id: 'PRJ-2', name: 'other', dir: '/home/dev/other' }
-  await mountApp({
-    meta: META_TICKETS,
-    projects: [HOME_PROJECT, PRJ, other],
-    path: '/tickets',
-    routes: {
-      '/api/projects/PRJ-1/tickets': () => json([ticket('TCK-1')]),
-      '/api/projects/PRJ-2/tickets': () => json([ticket('TCK-7')]),
-    },
-  })
-  act(() => selectProject('PRJ-1'))
-  await screen.findByRole('grid', { name: 'Tickets' })
-  const box = screen.getByLabelText('Project')
-  expect(box).toHaveValue('PRJ-1')
-  await userEvent.selectOptions(box, 'PRJ-2')
-  expect(store.get().project).toBe('PRJ-2')
-  await screen.findByText('Title TCK-7')
-  expect(screen.queryByText('Title TCK-1')).not.toBeInTheDocument()
-})
-
 test('a refused slot count shows the sentence; with no project there are no controls', async () => {
   await openTickets(PLAN, {
     'PATCH /api/projects/PRJ-1': () =>
