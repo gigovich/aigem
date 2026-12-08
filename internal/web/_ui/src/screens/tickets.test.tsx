@@ -17,7 +17,7 @@ const META_TICKETS = {
 }
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, repo: '', title: `Title ${id}`, body: '', status: 'open', dependsOn: [], by: 'you',
-  comments: [], runs: [], runnable: false, attachments: [], ...extra,
+  comments: [], runs: [], runnable: false, attachments: [], autoPlan: false, autoApprove: false, ...extra,
 })
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -710,6 +710,161 @@ test('the dispatcher controls set slots, pause and resume, and count running tic
     .filter((s) => s.method === 'PATCH')
     .map((s) => JSON.parse(s.body) as unknown)
   expect(patches).toEqual([{ slots: 3 }, { paused: true }, { paused: false }, { shell: true }])
+})
+
+// TCK-30: the automation marks. A top-level form opens with both on; a
+// subticket form opens with both off and disabled; unchecking the plan
+// disables and clears the approve mark; both effective values ride the POST.
+test('the new ticket form opens with both automation marks on and sends them', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'New one' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  const plan = screen.getByRole('checkbox', { name: /Auto-plan/ })
+  const approve = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(plan).toBeChecked()
+  expect(approve).toBeChecked()
+  expect(approve).toBeEnabled()
+  await user.type(screen.getByLabelText('Title'), 'New one')
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(JSON.parse(h.sent.filter((s) => s.method === 'POST').pop()!.body)).toMatchObject({
+    autoPlan: true,
+    autoApprove: true,
+  })
+})
+
+test('unchecking auto-plan disables and clears auto-approve, and the POST carries false', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'New one' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'New one')
+  await user.click(screen.getByRole('checkbox', { name: /Auto-plan/ }))
+  const approve = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(approve).not.toBeChecked()
+  expect(approve).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(JSON.parse(h.sent.filter((s) => s.method === 'POST').pop()!.body)).toMatchObject({
+    autoPlan: false,
+    autoApprove: false,
+  })
+})
+
+test('choosing a parent disables both automation marks and sends them off', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'New one' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'New one')
+  fireEvent.change(screen.getByLabelText('Parent'), { target: { value: 'TCK-1' } })
+  expect(screen.getByRole('checkbox', { name: /Auto-plan/ })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: /Auto-approve/ })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(JSON.parse(h.sent.filter((s) => s.method === 'POST').pop()!.body)).toMatchObject({
+    parent: 'TCK-1',
+    autoPlan: false,
+    autoApprove: false,
+  })
+})
+
+test('a subticket form opens with both automation marks off and disabled', async () => {
+  const user = userEvent.setup()
+  const h = await openTask('TCK-4', PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'Sub', parent: 'TCK-4' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'Add subticket' }))
+  const dialog = screen.getByRole('dialog')
+  const plan = within(dialog).getByRole('checkbox', { name: /Auto-plan/ })
+  const approve = within(dialog).getByRole('checkbox', { name: /Auto-approve/ })
+  expect(plan).not.toBeChecked()
+  expect(plan).toBeDisabled()
+  expect(approve).not.toBeChecked()
+  expect(approve).toBeDisabled()
+  await user.type(screen.getByLabelText('Title'), 'Sub')
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(JSON.parse(h.sent.filter((s) => s.method === 'POST').pop()!.body)).toMatchObject({
+    parent: 'TCK-4',
+    autoPlan: false,
+    autoApprove: false,
+  })
+})
+
+test('the create with files carries the automation marks in the ticket part', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'With a file' })), { status: 201 }),
+  })
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'With a file')
+  await user.upload(screen.getByLabelText('Attach files'), png('trace.png', 9))
+  await user.click(screen.getByRole('checkbox', { name: /Auto-approve/ }))
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  const form = ticketForm(h)
+  expect(JSON.parse(form.get('ticket') as string)).toMatchObject({
+    title: 'With a file',
+    autoPlan: true,
+    autoApprove: false,
+  })
+  expect(form.getAll('files')).toHaveLength(1)
+})
+
+test('the card shows the saved auto-approve, toggles it through PATCH, and shows a refusal', async () => {
+  const user = userEvent.setup()
+  const h = await openTask('TCK-4', [ticket('TCK-4', { autoPlan: true, autoApprove: false })], {
+    'PATCH /api/projects/PRJ-1/tickets/TCK-4': () =>
+      new Response('auto-approve needs auto-plan', { status: 409 }),
+  })
+  const box = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(box).not.toBeChecked()
+  expect(box).toBeEnabled()
+  await user.click(box)
+  expect(await screen.findByRole('alert')).toHaveTextContent('auto-approve needs auto-plan')
+  expect(box).not.toBeChecked()
+  const patch = h.sent.find((s) => s.method === 'PATCH')
+  expect(JSON.parse(patch!.body)).toEqual({ autoApprove: true })
+})
+
+test('the card turns auto-approve off through PATCH, and a ticket without auto-plan cannot', async () => {
+  const user = userEvent.setup()
+  // The list route serves the saved state, so the refresh after the PATCH
+  // shows what the daemon kept, not what was clicked.
+  let saved = ticket('TCK-4', { title: 'Runner change', autoPlan: true, autoApprove: true })
+  const noPlan = ticket('TCK-3', { title: 'HTTP endpoint', status: 'ready' })
+  const h = await openTask('TCK-4', [saved, noPlan], {
+    '/api/projects/PRJ-1/tickets': () => json([saved, noPlan]),
+    'PATCH /api/projects/PRJ-1/tickets/TCK-4': () => {
+      saved = { ...saved, autoApprove: false }
+      return json(saved)
+    },
+  })
+  const box = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(box).toBeChecked()
+  await user.click(box)
+  await waitFor(() => expect(h.sent.some((s) => s.method === 'PATCH')).toBe(true))
+  const patch = h.sent.find((s) => s.method === 'PATCH')
+  expect(JSON.parse(patch!.body)).toEqual({ autoApprove: false })
+  // The refreshed list carries the saved state, not the clicked one.
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /Auto-approve/ })).not.toBeChecked())
+
+  act(() => navigate({ screen: 'task', id: 'TCK-3' }))
+  await screen.findByRole('heading', { level: 1, name: 'HTTP endpoint' })
+  const plain = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(plain).not.toBeChecked()
+  expect(plain).toBeDisabled()
+  expect(screen.getByText(/Needs auto-plan/)).toBeInTheDocument()
 })
 
 test('a daemon that gives every project the shell shows the switch on and fixed', async () => {
