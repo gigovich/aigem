@@ -665,8 +665,9 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 		Tools:   reg,
 		Backend: model.ref("m"),
 		System:  "SYSTEM",
-		// Sized so the last turn opens above the summary point (75% of this small
-		// window) but below the hard trim (85%), so only the policy can produce a notice. KeepTurns
+		// Sized so the last turn opens above the summary point (75% of this
+		// small window) but below the hard trim (85%), so only the policy can
+		// produce a notice. KeepTurns
 		// is 1 because summarization refuses to touch a conversation shorter
 		// than the verbatim tail it is told to keep.
 		Compact: agent.CompactConfig{

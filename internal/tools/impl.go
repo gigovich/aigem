@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,9 +22,9 @@ const maxReadBytes = 256 * 1024
 // readChunkBytes caps what one read_file call returns, line numbers included: about 8k tokens.
 const readChunkBytes = 20 * 1024
 
-// DefaultReadLines is how many lines read_file returns without a limit: a whole file in one call
+// defaultReadLines is how many lines read_file returns without a limit: a whole file in one call
 // filled a small model's window in a few dozen reads.
-const DefaultReadLines = 300
+const defaultReadLines = 300
 
 // Bash output past maxBashBytes keeps its first bashHeadBytes and last bashTailBytes, and the
 // lines of the cut middle that report a failure, up to bashFailBytes.
@@ -125,9 +126,6 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	if len(data) == 0 {
 		return "(empty file)", nil
 	}
-	if a.Limit <= 0 {
-		a.Limit = DefaultReadLines
-	}
 	return readLines(string(data), a.Path, a.Offset, a.Limit)
 }
 
@@ -136,7 +134,28 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 // attached (a common model mistake now that read_file numbers its output). The
 // separator is "| " rather than a tab so it cannot blur into the tab indentation
 // of the code, which made the model miscount leading tabs and break edits.
-var gutterRe = regexp.MustCompile(`^ *\d+\| `)
+var gutterRe = regexp.MustCompile(`(?m)^ *(\d+)\| `)
+
+// ShownLines returns the first and last line a read_file result shows, from its own gutter, so a
+// read cut by the size cap or by a trim covers only what it really showed. A result that does not
+// start with a gutter (an error, a note, an elided result) shows none. Only consecutive numbers
+// count, so numbered text a hook adds after the output cannot stretch or shrink the range.
+func ShownLines(s string) (first, last int, ok bool) {
+	m := gutterRe.FindAllStringSubmatchIndex(s, -1)
+	if len(m) == 0 || m[0][0] != 0 {
+		return 0, 0, false
+	}
+	first, _ = strconv.Atoi(s[m[0][2]:m[0][3]])
+	last = first
+	for _, g := range m[1:] {
+		if n, _ := strconv.Atoi(s[g[2]:g[3]]); n == last+1 {
+			last = n
+		} else {
+			break
+		}
+	}
+	return first, last, true
+}
 
 // readLines numbers the lines from offset (1-based) on, the way editors and other coding agents
 // present files, so the model can cite exact path:line; edit_file strips the gutter back off when
@@ -151,10 +170,10 @@ func readLines(s, path string, offset, limit int) (string, error) {
 	if first > len(lines) {
 		return "", fmt.Errorf("offset %d is past the end of %q, which has %d lines", first, path, len(lines))
 	}
-	end := len(lines)
-	if limit > 0 {
-		end = min(end, first-1+limit)
+	if limit <= 0 {
+		limit = defaultReadLines
 	}
+	end := min(len(lines), first-1+limit)
 	var b strings.Builder
 	last := first - 1
 	for size := 0; last < end; last++ {

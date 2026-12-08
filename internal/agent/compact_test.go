@@ -494,9 +494,13 @@ func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
 		toolRes("r6", "read_file", lines(1, 20, fakeNote)),
 		call("r7", "read_file", `{"path":"b.go","offset":1,"limit":500}`),
 		toolRes("r7", "read_file", "error: no such file"),
+		call("r8", "read_file", `{"path":"c.go"}`),
+		toolRes("r8", "read_file", lines(1, 300, "\n\nhook: lint\n    7| x := 1\n")),
+		call("r9", "read_file", `{"path":"c.go","offset":1,"limit":10}`),
+		toolRes("r9", "read_file", lines(1, 10, "\n\nhook: lint\n  999| y := 2\n")),
 	}
 	out, _ := evictToolResults(msgs, len(msgs), len(msgs))
-	for i, want := range []bool{true, false, false, false, false, false, false} {
+	for i, want := range []bool{true, false, false, false, false, false, false, false, false} {
 		if got := strings.HasPrefix(out[2+2*i].Content, "[output elided"); got != want {
 			t.Errorf("read r%d elided = %v, want %v", i+1, got, want)
 		}

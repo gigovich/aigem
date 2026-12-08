@@ -82,9 +82,8 @@ working state, and a `^O tools shown` / `^O tools hidden` hint.
 
 ## Context compaction
 
-Long sessions are kept inside the context window by a three-stage cascade that
-escalates with pressure - used tokens as a fraction of the model's context
-window. That window comes from the selected model and follows a `/model` switch;
+Long sessions are kept inside the context window by a three-stage cascade that escalates as the
+context fills. The context window comes from the selected model and follows a `/model` switch;
 `--ctx-size` is only the fallback for a model that advertises none:
 
 1. At `--evict-at-pct` (default 65%) old `read_file` and tool outputs are replaced
@@ -101,9 +100,9 @@ window. That window comes from the selected model and follows a `/model` switch;
    15% of the window, at least 16k tokens and at most a quarter: on a 96k window the summary comes
    at 80k. A share of the window gave a small window too little room and a large one too much.
 
-Right before each call, a hard trim keeps the request within the window minus the reply and a
-margin (12k tokens or 1/8 of the window, at most 15%): 84k on a 96k window. It cuts the original
-goal only when nothing else is left.
+Right before each call, a hard trim keeps the request within the window minus a reserve for the
+reply and a margin (12k tokens or 1/8 of the window, at most 15%): 84k on a 96k window. It cuts the
+original goal only when nothing else is left.
 
 The used tokens are the provider's own count of the last request (`prompt_tokens`, which includes
 the tool schemas) plus an estimate for what was added since. When a rewrite makes that count stale,

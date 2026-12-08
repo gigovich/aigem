@@ -6,15 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/hooks"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/session"
+	"github.com/gigovich/aigem/internal/tools"
 )
 
 // CompactConfig controls automatic context compaction. The zero value disables
@@ -34,8 +33,8 @@ type CompactConfig struct {
 // window.
 func summaryAt(ctxSize int) int { return ctxSize - min(max(16*1024, ctxSize*15/100), ctxSize/4) }
 
-// fitAt is the most a request may hold: the rest of the window is the reply (8192 tokens by
-// default) and a margin: 12k or 1/8 of the window, at most 15% of a small window. It is always above summaryAt.
+// fitAt is the most a request may hold: the rest of the window (12k or 1/8 of it, at most 15%)
+// holds the reply (8192 tokens by default) and a margin. It is always above summaryAt.
 func fitAt(ctxSize int) int { return ctxSize - min(max(12*1024, ctxSize/8), ctxSize*15/100) }
 
 // DefaultCompactConfig returns the built-in policy used when no flags override
@@ -169,22 +168,6 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	return out, freed
 }
 
-// gutterLine matches the line-number gutter read_file puts on every line it shows.
-var gutterLine = regexp.MustCompile(`(?m)^ *(\d+)\| `)
-
-// shownLines returns the first and last line a read_file result shows, from its own gutter, so a
-// read cut by the size cap or by a trim covers only what it really showed. A result that does not
-// start with a gutter (an error, a note, an elided result) shows none.
-func shownLines(s string) (first, last int, ok bool) {
-	m := gutterLine.FindAllStringSubmatchIndex(s, -1)
-	if len(m) == 0 || m[0][0] != 0 {
-		return 0, 0, false
-	}
-	first, _ = strconv.Atoi(s[m[0][2]:m[0][3]])
-	last, _ = strconv.Atoi(s[m[len(m)-1][2]:m[len(m)-1][3]])
-	return first, last, true
-}
-
 // coveredReads returns the indexes of read_file results whose lines a later read of the same file
 // shows too.
 func coveredReads(msgs []llm.Message, reads map[string]fileRead) map[int]bool {
@@ -199,7 +182,7 @@ func coveredReads(msgs []llm.Message, reads map[string]fileRead) map[int]bool {
 		if msgs[i].Role != llm.RoleTool || !ok {
 			continue
 		}
-		first, last, ok := shownLines(msgs[i].Content)
+		first, last, ok := tools.ShownLines(msgs[i].Content)
 		if !ok {
 			continue
 		}
