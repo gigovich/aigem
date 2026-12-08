@@ -33,7 +33,6 @@ import (
 // instead: agent.DefaultCompactConfig, with compactAtPct from settings.json.
 const (
 	webTemp         = 0.3
-	webCompactAuto  = true
 	webRunTableName = "runs.json"
 )
 
@@ -161,7 +160,7 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 
 func webCompact(ctxSize int) agent.CompactConfig {
 	c := agent.DefaultCompactConfig()
-	c.Auto, c.CtxSize, c.CompactAtPct = webCompactAuto, ctxSize, config.CompactAtPct()
+	c.CtxSize, c.CompactAtPct = ctxSize, config.CompactAtPct()
 	return c
 }
 

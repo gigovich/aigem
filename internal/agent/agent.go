@@ -650,11 +650,15 @@ func (a *Agent) stopStatus(reason string, rounds, calls int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// lastToolCalls names the n most recent tool calls of the conversation, oldest first, each with
-// the start of its arguments on one line.
+// lastToolCalls names the n most recent tool calls of the conversation that ran, oldest first, each
+// with the start of its arguments on one line. A budget stop can leave a last batch that never ran.
 func (a *Agent) lastToolCalls(n int) []string {
 	var out []string
-	for i := len(a.messages) - 1; i >= 0 && len(out) < n; i-- {
+	i := len(a.messages) - 1
+	if i >= 0 && len(a.messages[i].ToolCalls) > 0 {
+		i--
+	}
+	for ; i >= 0 && len(out) < n; i-- {
 		calls := a.messages[i].ToolCalls
 		for j := len(calls) - 1; j >= 0 && len(out) < n; j-- {
 			args := strings.Join(strings.Fields(calls[j].Function.Arguments), " ")
@@ -682,8 +686,8 @@ func (a *Agent) budgetExhausted(ev Events, reason string, rounds, calls int) str
 // it cannot loop further. A front-end whose wrapUp says no skips the call and gets stopStatus at
 // once. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no time left, or a
 // provider error); the wrap-up prompt is dropped in that case so history is not left with an
-// unanswered instruction. Only safe to call at a clean turn boundary (no
-// pending tool_use awaiting its result). A turn cancelled during the wrap-up ends as cancelled.
+// unanswered instruction. Only safe to call at a clean turn boundary (no pending tool_use awaiting
+// its result). A turn cancelled during the wrap-up ends as cancelled.
 func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds, calls int) (string, error) {
 	if a.wrapUp != nil && !a.wrapUp() {
 		return a.budgetExhausted(ev, reason, rounds, calls), nil

@@ -532,15 +532,15 @@ kept. Untracked files the check leaves, such as `coverage.out` when not ignored,
 changes and keep the worktree. A blocked merge sets `mergePending`, and "Retry merge" repeats
 it. Nothing is pushed.
 
-A turn that stopped at its 40 model round limit ([turn budgets](security.md#turn-budgets))
-without `ticket_done` is not blocked: the daemon sends the run "Automatic continue (n of 5)"
-as a new message and the ticket stays `running`. After 5 such continues the next stop blocks
-the ticket with "Work limit reached", steps to unblock and the run's last message. The count is
-per run and a reply does not reset it. Only the round limit continues: an error, an interrupt,
-a stop, a wall-clock, tool-call or repeated-call limit hit before the round limit, and a
-planner run all end as before. A round-limit stop that will be continued skips the model's
-wrap-up, since the next turn has the whole history; the last one, which a person reads, keeps
-it.
+A turn that stopped at its 40 model round limit ([turn budgets](security.md#turn-budgets)) without
+`ticket_done` is not blocked: the daemon sends the run "Automatic continue (n of 5)" as a new
+message and the ticket stays `running`. After 5 such continues the next stop blocks the ticket with
+"Work limit reached", steps to unblock and the run's last message. The count is per run and a reply
+does not reset it. Only the round limit continues: an error, an interrupt, a stop, a wall-clock,
+tool-call or repeated-call limit hit before the round limit, and a planner run all end as before. A
+round-limit stop that will be continued, or after `ticket_done`, skips the model's wrap-up: the next
+turn has the whole history, and a `ticket_done` summary is used as is. The last one, which a
+person reads, keeps it.
 
 A blocked ticket keeps its run: typing into it moves the ticket back to `running`. Stopping
 the run blocks the ticket with "stopped by a person", deleting it with "the run was deleted",
@@ -570,7 +570,8 @@ Description shows like the rest of the body. `create_subticket` refuses a body w
 sections and names the missing ones.
 Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`, `update_subticket` (a
 draft's body), `delete_subticket`, `set_dependencies` and `plan_done`; they act only while the
-ticket is `planning` under that run, and write only its subtickets.
+ticket is `planning` under that run, and write only its subtickets. A read outside the
+repository is refused at once, as in a ticket run: nobody is there to approve it.
 
 The plan is a draft of ordinary `open` subtickets (`by: run RUN-n`). While the parent is
 `planning` or `review` its status is not derived from them, a draft has no status moves, and
