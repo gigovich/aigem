@@ -129,7 +129,7 @@ type Spec struct {
 	// session's, because zero there switches auto-compaction off rather than
 	// selecting a default.
 	Compact agent.CompactConfig
-	// WrapUp, when set, says whether a turn the round budget stops asks the model for a wrap-up.
+	// WrapUp is passed to agent.SetWrapUp.
 	WrapUp func() bool
 
 	// OnRetry reports a provider call being retried, so the wait reads as a wait
@@ -360,7 +360,9 @@ func (g serviceGuard) Run(ctx context.Context, args json.RawMessage) (string, er
 			"git reset --hard, git clean, git restore, git stash drop and similar): nobody is there to " +
 			"approve it. Leave temporary files under " + runTmp + "/. To delete a tracked file the " +
 			"ticket asks to remove, use git rm; to undo a change, edit the file back; to clean build " +
-			"output, use the project's own clean script (npm run clean, make clean, go clean)")
+			"output, use the project's own clean script (npm run clean, make clean, go clean). The check " +
+			"reads words, so a command that only names one (grep \"delete from\") is refused too: use the " +
+			"grep or read_file tool for it")
 	}
 	if tools.ServiceBash(a.Cmd) {
 		return "", errors.New("refused: an autonomous run may not install, deploy, restart or stop " +

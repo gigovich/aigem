@@ -680,9 +680,9 @@ func (a *Agent) budgetExhausted(ev Events, reason string, rounds, calls int) str
 // wrap-up - what it accomplished and the concrete next steps - so the stop is a usable checkpoint
 // the work can resume from, not a bare "budget exhausted" line. Tools are disabled for this call so
 // it cannot loop further. A front-end whose wrapUp says no skips the call and gets stopStatus at
-// once. Falls back to stopStatus if the wrap-up call fails or is empty
-// (e.g. no time left, or a provider error); the wrap-up prompt is dropped in that case so history
-// is not left with an unanswered instruction. Only safe to call at a clean turn boundary (no
+// once. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no time left, or a
+// provider error); the wrap-up prompt is dropped in that case so history is not left with an
+// unanswered instruction. Only safe to call at a clean turn boundary (no
 // pending tool_use awaiting its result). A turn cancelled during the wrap-up ends as cancelled.
 func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds, calls int) (string, error) {
 	if a.wrapUp != nil && !a.wrapUp() {

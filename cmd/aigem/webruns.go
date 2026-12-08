@@ -29,13 +29,10 @@ import (
 // The defaults a browser session runs with. They are the flag defaults the
 // terminal uses, stated again rather than shared, because `aigem web` takes no
 // flags for them yet and a daemon that silently ran at a different temperature
-// than the terminal would be a difference nobody could see. The compaction
-// percent is shared instead, through compactAtPct in settings.json.
+// than the terminal would be a difference nobody could see. Compaction is shared
+// instead: agent.DefaultCompactConfig, with compactAtPct from settings.json.
 const (
 	webTemp         = 0.3
-	webEvictAt      = 65
-	webKeepTurns    = 10
-	webKeepTools    = 8
 	webCompactAuto  = true
 	webRunTableName = "runs.json"
 )
@@ -145,14 +142,7 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 		Temp:          webTemp,
 		MaxTokens:     defaultMaxTokens,
 		CtxSize:       ctxSize,
-		Compact: agent.CompactConfig{
-			Auto:         webCompactAuto,
-			CtxSize:      ctxSize,
-			CompactAtPct: config.CompactAtPct(),
-			EvictAtPct:   webEvictAt,
-			KeepTurns:    webKeepTurns,
-			KeepTools:    webKeepTools,
-		},
+		Compact:       webCompact(ctxSize),
 	})
 	sess.HandleCommands(env.Skills, env.MCP)
 	// Approving the project's skills has to reach every live conversation, not
@@ -167,6 +157,12 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 		Root:    root,
 		Release: func() { env.Detach(sess); release() },
 	}, nil
+}
+
+func webCompact(ctxSize int) agent.CompactConfig {
+	c := agent.DefaultCompactConfig()
+	c.Auto, c.CtxSize, c.CompactAtPct = webCompactAuto, ctxSize, config.CompactAtPct()
+	return c
 }
 
 func webModelRef(backend llm.Backend) *llm.Ref {

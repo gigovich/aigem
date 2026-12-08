@@ -110,10 +110,10 @@ type ticketRun struct {
 	continues  atomic.Int32
 }
 
-// wrapUp says whether a round-limit stop asks the model for a wrap-up: only when no automatic
-// continue follows, since the next turn has the whole history and a person reads only the last.
+// wrapUp says whether a round-limit stop asks the model for a wrap-up: only when the ticket blocks
+// on it. An automatic continue has the whole history, and a ticket_done summary is delivered as is.
 func (tr *ticketRun) wrapUp() bool {
-	return tr.summary.Load() != nil || tr.continues.Load() >= maxAutoContinues
+	return tr.summary.Load() == nil && tr.continues.Load() >= maxAutoContinues
 }
 
 func (tr *ticketRun) record(summary string) { tr.summary.Store(&summary) }

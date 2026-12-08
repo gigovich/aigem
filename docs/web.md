@@ -616,8 +616,9 @@ A ticket run edits files in its worktree but has no `bash` by default, so it can
 **Shell** switch on the Tickets screen (`shell` on the project) gives the project's ticket runs the
 `shell` profile: bash runs without asking. A command aigem recognises as destructive (`rm`, `git
 reset --hard`, ...) is refused at once with what to do instead, since nobody waits on the run to
-approve it; a chat run still asks. A path outside the worktree is refused too. Bash is not held to
-the worktree: it has the daemon's environment (provider keys included), the network and your git
+approve it; a chat run still asks. The check reads words, so a command that only names one, such as
+`grep "delete from"`, is refused too. A path outside the worktree is refused too. Bash is not held
+to the worktree: it has the daemon's environment (provider keys included), the network and your git
 credentials. Text the agent reads, such as a web page or a planted file, can steer it, so turn Shell
 on only where that risk is acceptable. `aigem web --ticket-shell` turns it on for every project
 (`shellForced`), and the switch then shows on and cannot be turned off. Runs already started keep
