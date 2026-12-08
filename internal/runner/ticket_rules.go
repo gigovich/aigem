@@ -115,11 +115,12 @@ func derive(kids []Ticket) string {
 		count[k.Status]++
 	}
 	switch {
-	case count[TicketDone] > 0 && count[TicketDone]+count[TicketClosed] == len(kids):
+	case count[TicketDone] == len(kids):
 		return TicketDone
 	case count[TicketClosed] == len(kids):
 		return TicketClosed
-	case count[TicketBlocked] > 0:
+	case count[TicketBlocked] > 0, count[TicketDone]+count[TicketClosed] == len(kids):
+		// Done next to closed is a goal with a part left undone: a person reopens or deletes it.
 		return TicketBlocked
 	case count[TicketRunning] > 0:
 		return TicketRunning

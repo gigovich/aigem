@@ -55,7 +55,7 @@ func TestAParentsStatusFollowsItsSubtickets(t *testing.T) {
 		want string
 	}{
 		{[]string{TicketDone, TicketDone}, TicketDone},
-		{[]string{TicketDone, TicketClosed}, TicketDone},
+		{[]string{TicketDone, TicketClosed}, TicketBlocked},
 		{[]string{TicketClosed, TicketClosed}, TicketClosed},
 		{[]string{TicketDone, TicketBlocked, TicketRunning}, TicketBlocked},
 		{[]string{TicketDone, TicketRunning, TicketReady}, TicketRunning},

@@ -769,3 +769,15 @@ test('a parent blocked by its own run needs you; one blocked only through a subt
   expect(needingYou([ticket('TCK-1', { status: 'blocked' }), ticket('TCK-2', { parent: 'TCK-1' })])).toHaveLength(1)
   expect(needingYou([ticket('TCK-1', { status: 'blocked' }), kid]).map((t) => t.id)).toEqual(['TCK-2'])
 })
+
+test('a parent blocked by a closed subticket lists it with what to do', async () => {
+  await openTask('TCK-1', [
+    ticket('TCK-1', { title: 'goal', status: 'blocked' }),
+    ticket('TCK-2', { title: 'part one', status: 'done', parent: 'TCK-1' }),
+    ticket('TCK-3', { title: 'part two', status: 'closed', parent: 'TCK-1' }),
+  ])
+  const note = screen.getByRole('note', { name: 'Why it is blocked' })
+  expect(note).toHaveTextContent('A closed subticket was not done')
+  expect(within(note).getByRole('button', { name: /TCK-3/ })).toBeInTheDocument()
+  expect(within(note).queryByRole('button', { name: /TCK-2/ })).not.toBeInTheDocument()
+})

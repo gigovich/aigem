@@ -115,3 +115,15 @@ func DestructiveBash(cmd string) bool {
 	}
 	return false
 }
+
+// serviceCommand matches shell commands that install, deploy, restart or stop a service. The
+// command is lowercased and its whitespace collapsed first, so "make   install" still matches.
+var serviceCommand = regexp.MustCompile(
+	`\b(systemctl|pkill|killall|launchctl)\b|make install|go install|aigem-web|go/bin/aigem`)
+
+// ServiceBash reports whether a shell command would install, deploy, restart or stop a service,
+// the daemon an unattended run lives in among them. It reads words, not intent: it stops a model
+// that follows a deploy recipe, not one that hides the command on purpose.
+func ServiceBash(cmd string) bool {
+	return serviceCommand.MatchString(strings.Join(strings.Fields(strings.ToLower(cmd)), " "))
+}

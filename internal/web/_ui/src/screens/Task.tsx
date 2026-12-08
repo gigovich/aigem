@@ -4,7 +4,7 @@ import { ago } from '@/lib/format'
 import { format, navigate } from '@/lib/route'
 import type { Run, Ticket, TicketAttachment, TicketStatus } from '@/lib/wire'
 import { currentProject, explain, refresh, setBanner, useApp } from '@/state/app'
-import { blockedKids, blocks, personMoves, waitsFor } from '@/state/tickets'
+import { blocks, personMoves, waitsFor } from '@/state/tickets'
 import { Back } from '@/ui/Back'
 import { EmptyState } from '@/ui/EmptyState'
 import { Markdown } from '@/ui/Markdown'
@@ -118,9 +118,12 @@ function Blocked({
       <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">{heading}</h2>
       {waitingOnChild ? (
         <>
-          <p className="m-0 mt-1 text-fg-muted">Check the blocked subtickets for what needs to happen next.</p>
+          <p className="m-0 mt-1 text-fg-muted">
+            Check the blocked subtickets for what needs to happen next. A closed subticket was not done: open it
+            again, or delete it if its work is not needed.
+          </p>
           <div className="mt-2.5 border-t border-line pt-2">
-            <div className="text-[0.75rem] font-medium text-attention">Blocked subtickets</div>
+            <div className="text-[0.75rem] font-medium text-attention">Blocked or closed subtickets</div>
             {kids.map((k) => (
               <button
                 key={k.id}
@@ -346,7 +349,7 @@ export function Task({ id = '' }: { id?: string }) {
           {t.status === 'blocked' && (
             <Blocked
               ticket={t}
-              kids={blockedKids(t, tickets)}
+              kids={tickets.filter((k) => k.parent === t.id && (k.status === 'blocked' || k.status === 'closed'))}
               waits={waits}
               live={lastLive}
               canRetry={!isParent && (!draft || !!t.mergePending)}

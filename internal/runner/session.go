@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -230,6 +232,9 @@ func NewSession(spec Spec) *Session {
 	if subset := spec.Mode.CapabilitySubset(spec.Profile); subset != nil {
 		reg = reg.Subset(subset)
 	}
+	if bash, ok := reg.Get("bash"); ok && spec.Mode == ModeAutonomous {
+		reg.Register(serviceGuard{bash})
+	}
 	// A registry belongs to one conversation. Registering the delegation, skill
 	// and todo tools into a second session's agent replaces them by name, so the
 	// first session's registry would drive the second session's agent and route
@@ -317,4 +322,20 @@ func NewSession(spec Spec) *Session {
 	// cannot inherit persisted grants.
 	reg.SetPathGrants(spec.Mode.PathGrants())
 	return out
+}
+
+// serviceGuard is the bash of an autonomous run: it refuses the commands tools.ServiceBash names,
+// so a ticket run cannot install aigem or restart the daemon that runs it.
+type serviceGuard struct{ tools.Tool }
+
+func (g serviceGuard) Run(ctx context.Context, args json.RawMessage) (string, error) {
+	var a struct {
+		Cmd string `json:"cmd"`
+	}
+	if json.Unmarshal(args, &a) == nil && tools.ServiceBash(a.Cmd) {
+		return "", errors.New("refused: an autonomous run may not install, deploy, restart or stop " +
+			"aigem or any other service; a person does that after the merge. Leave it out and say so " +
+			"in your summary")
+	}
+	return g.Tool.Run(ctx, args)
 }

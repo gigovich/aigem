@@ -22,7 +22,8 @@ import (
 	"github.com/gigovich/aigem/internal/uisession"
 )
 
-const ticketRule = "Work in this worktree. When the work is complete, call ticket_done with a short " +
+const ticketRule = "Work in this worktree. Never install, deploy, restart or stop aigem or any other " +
+	"service: a person does that after the merge. When the work is complete, call ticket_done with a short " +
 	"summary. If you are stuck or need a decision, stop without calling it and make your last message " +
 	"only this, in Markdown:\n\n**Blocked:** <why, in one sentence>\n\n**To unblock:**\n" +
 	"1. <what the person must do or decide>\n2. <next step, if any>\n\n" +

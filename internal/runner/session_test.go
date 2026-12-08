@@ -1050,3 +1050,23 @@ func TestSpecContextWindowIsUsedWhenGiven(t *testing.T) {
 		t.Fatalf("context window = %d, want the 262144 the session was built with", ev.Ctx)
 	}
 }
+
+func TestAnAutonomousShellRefusesToTouchServices(t *testing.T) {
+	_, reg := newEnvAndTools(t, project(t))
+	s := runner.NewSession(runner.Spec{
+		Mode: runner.ModeAutonomous, Profile: "shell", Tools: reg, Backend: deadBackend(),
+	})
+	t.Cleanup(s.Local.Close)
+	bash, ok := s.Tools.Get("bash")
+	if !ok {
+		t.Fatal("the shell profile has no bash")
+	}
+	deploy := json.RawMessage(`{"cmd":"make  install && systemctl --user restart aigem-web"}`)
+	if _, err := bash.Run(context.Background(), deploy); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("a deploy ran: %v", err)
+	}
+	out, err := bash.Run(context.Background(), json.RawMessage(`{"cmd":"echo fine"}`))
+	if err != nil || !strings.Contains(out, "fine") {
+		t.Fatalf("a plain command was refused: %q %v", out, err)
+	}
+}

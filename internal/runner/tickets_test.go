@@ -107,8 +107,8 @@ func TestSubticketsDriveTheParentAndBothAreAnnounced(t *testing.T) {
 		t.Error("b is ready and a is done, so b is runnable")
 	}
 	ts.Update("PRJ-1", b.ID, TicketPatch{Status: ptr(TicketClosed)})
-	if p, _ := ts.Get("PRJ-1", parent.ID); p.Status != TicketDone {
-		t.Errorf("parent = %s, want done (one done, one closed)", p.Status)
+	if p, _ := ts.Get("PRJ-1", parent.ID); p.Status != TicketBlocked {
+		t.Errorf("parent = %s, want blocked (one done, one closed: a part was left undone)", p.Status)
 	}
 	if a.By != "run RUN-7" {
 		t.Errorf("a.By = %q, want the agent that made it", a.By)

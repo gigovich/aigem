@@ -463,7 +463,9 @@ The statuses are `open`, `planning`, `review`, `ready`, `running`, `blocked`,
 
 The other statuses are set by later parts (planner and runs). There is one level
 only: a subticket cannot have subtickets. A ticket with subtickets has a derived
-status and no moves of its own. `runnable` is true when the status is `ready`, the
+status and no moves of its own: `done` when every subticket is done, `closed` when every one is
+closed, and `blocked` when some are done and the rest closed, since a part was left undone; a
+person opens the closed one again or deletes it. `runnable` is true when the status is `ready`, the
 ticket has no subtickets and every ticket in `dependsOn` is `done`. Dependencies
 may not make a cycle.
 
