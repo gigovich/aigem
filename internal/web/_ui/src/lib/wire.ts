@@ -152,11 +152,23 @@ export type Ticket = {
   /** A blocked ticket whose branch is committed and checked and only waits for the merge. */
   mergePending?: boolean
   attachments: TicketAttachment[]
+  /** Automation settings; a subticket always carries both off. */
+  autoPlan?: boolean
+  autoApprove?: boolean
 }
 
-export type NewTicket = { repo?: string; title: string; body?: string; parent?: string; dependsOn?: string[] }
+export type NewTicket = {
+  repo?: string
+  title: string
+  body?: string
+  parent?: string
+  dependsOn?: string[]
+  /** Sent explicitly, `false` included: the daemon reads the marks as they are. */
+  autoPlan?: boolean
+  autoApprove?: boolean
+}
 
-export type TicketPatch = { status?: TicketStatus; dependsOn?: string[] }
+export type TicketPatch = { status?: TicketStatus; dependsOn?: string[]; autoApprove?: boolean }
 
 /** An `aigem/<name>` branch in one of a project's repositories. */
 export type Worktree = {

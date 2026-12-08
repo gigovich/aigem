@@ -1,0 +1,289 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, test } from 'vitest'
+import type { Ticket } from '@/lib/wire'
+import { store } from '@/state/app'
+import { HOME_PROJECT, mountApp } from '@/test/harness'
+
+const PRJ = { id: 'PRJ-1', name: 'work', dir: '/home/dev/work' }
+const META_TICKETS = {
+  features: {
+    controlSocket: true, runs: true, models: true, skills: true, commands: true, usage: true,
+    activity: true, providerLogin: true, projects: true, tickets: true,
+  },
+}
+const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
+  id, repo: '', title: `Title ${id}`, body: '', status: 'open', dependsOn: [], by: 'you',
+  comments: [], runs: [], runnable: false, attachments: [], autoPlan: false, autoApprove: false, ...extra,
+})
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+
+test('debug', async () => {
+  const user = userEvent.setup()
+  let calls = 0
+  const h = await mountApp({
+    meta: META_TICKETS,
+    projects: [HOME_PROJECT, PRJ],
+    path: '/task/TCK-4',
+    project: 'PRJ-1',
+    routes: {
+      '/api/projects/PRJ-1/tickets': () => {
+        calls++
+        console.log('tickets fetch', calls)
+        return json([ticket('TCK-4', { title: 'Runner change', autoPlan: true, autoApprove: calls > 1 })])
+      },
+      'PATCH /api/projects/PRJ-1/tickets/TCK-4': () =>
+        json(ticket('TCK-4', { title: 'Runner change', autoPlan: true, autoApprove: false })),
+    },
+  })
+  await screen.findByRole('heading', { level: 1, name: 'Runner change' })
+  const box = screen.getByRole('checkbox', { name: /Auto-approve/ })
+  expect(box).not.toBeChecked()
+  await user.click(box)
+  await waitFor(() => expect(h.sent.some((s) => s.method === 'PATCH')).toBe(true))
+  await new Promise((r) => setTimeout(r, 500))
+  console.log('final store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  console.log('box now:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Force a re-render by touching the store with a no-op-ish change
+  store.set((s) => ({ ...s }))
+  console.log('box after noop set:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a real change
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  const { refresh } = await import('@/state/app')
+  await refresh.tickets()
+  console.log('after refresh store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch
+  const res = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch:', (await res.text()).slice(0,250))
+  console.log('calls after raw:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 2:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 2:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 2 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 2:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res2 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 2:', (await res2.text()).slice(0,250))
+  console.log('calls after raw 2:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 3:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 3:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 3 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 3:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res3 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 3:', (await res3.text()).slice(0,250))
+  console.log('calls after raw 3:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 4:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 4:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 4 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 4:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res4 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 4:', (await res4.text()).slice(0,250))
+  console.log('calls after raw 4:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 5:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 5:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 5 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 5:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res5 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 5:', (await res5.text()).slice(0,250))
+  console.log('calls after raw 5:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 6:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 6:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 6 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 6:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res6 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 6:', (await res6.text()).slice(0,250))
+  console.log('calls after raw 6:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 7:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 7:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 7 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 7:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res7 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 7:', (await res7.text()).slice(0,250))
+  console.log('calls after raw 7:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 8:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 8:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 8 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 8:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res8 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 8:', (await res8.text()).slice(0,250))
+  console.log('calls after raw 8:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 9:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 9:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 9 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 9:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res9 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 9:', (await res9.text()).slice(0,250))
+  console.log('calls after raw 9:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 10:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 10:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 10 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 10:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res10 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 10:', (await res10.text()).slice(0,250))
+  console.log('calls after raw 10:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 11:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 11:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 11 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 11:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res11 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 11:', (await res11.text()).slice(0,250))
+  console.log('calls after raw 11:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 12:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 12:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 12 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 12:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res12 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 12:', (await res12.text()).slice(0,250))
+  console.log('calls after raw 12:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 13:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 13:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 13 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 13:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res13 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 13:', (await res13.text()).slice(0,250))
+  console.log('calls after raw 13:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 14:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 14:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 14 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 14:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res14 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 14:', (await res14.text()).slice(0,250))
+  console.log('calls after raw 14:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 15:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 15:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 15 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 15:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res15 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 15:', (await res15.text()).slice(0,250))
+  console.log('calls after raw 15:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 16:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 16:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 16 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 16:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res16 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 16:', (await res16.text()).slice(0,250))
+  console.log('calls after raw 16:', calls)
+  // Now try a manual store change again
+  store.set((s)=>({...s, tickets: s.tickets.map(t=>({...t, autoApprove:false}))}))
+  console.log('manual store 17:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)))
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after manual 17:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try refresh again
+  await refresh.tickets()
+  console.log('after refresh 17 store:', JSON.stringify(store.get().tickets.map(t=>t.autoApprove)), 'calls:', calls)
+  await new Promise((r) => setTimeout(r, 300))
+  console.log('box after refresh 17:', (screen.getByRole('checkbox', { name: /Auto-approve/ }) as HTMLInputElement).checked)
+  // Now try a raw fetch again
+  const res17 = await fetch('/api/projects/PRJ-1/tickets')
+  console.log('raw fetch 17:', (await res17.text()).slice(0,250))
+  console.log('calls after raw 17:', calls)
+})

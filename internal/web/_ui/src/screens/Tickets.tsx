@@ -435,6 +435,10 @@ export function NewTicketDialog({
   const [body, setBody] = useState('')
   const [parent, setParent] = useState(fixedParent ?? '')
   const [deps, setDeps] = useState<string[]>([])
+  // Both marks start on for a top-level ticket; a subticket never plans or
+  // approves itself, so the form opens with both off and disabled.
+  const [autoPlan, setAutoPlan] = useState(!fixedParent)
+  const [autoApprove, setAutoApprove] = useState(!fixedParent)
   const [files, setFiles] = useState<Draft[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -446,6 +450,12 @@ export function NewTicketDialog({
   const waits = deps.filter(
     (d) => d !== parent && tickets.some((t) => t.id === d && t.status !== 'done' && t.status !== 'closed'),
   )
+  // A subticket never plans or approves itself, and auto-approve only means
+  // something while the ticket auto-plans: the marks sent are the effective
+  // ones, whatever the boxes show.
+  const subticket = !!fixedParent || parent !== ''
+  const effectivePlan = !subticket && autoPlan
+  const effectiveApprove = effectivePlan && autoApprove
 
   useEffect(() => {
     const abort = new AbortController()
@@ -498,6 +508,10 @@ export function NewTicketDialog({
           ...(body.trim() && { body }),
           ...(parent && { parent }),
           ...(waits.length > 0 && { dependsOn: waits }),
+          // Both effective values ride along, `false` included: the daemon
+          // reads the marks as they are, not as they were defaulted.
+          autoPlan: effectivePlan,
+          autoApprove: effectivePlan && effectiveApprove,
         },
         files.map((d) => d.file),
       )
@@ -555,6 +569,43 @@ export function NewTicketDialog({
           </label>
         )}
         <WaitsForPicker tickets={tickets} parent={parent} deps={waits} onChange={setDeps} />
+        <div className="flex flex-col gap-1.5 text-[0.78125rem] text-fg-subtle">
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={autoPlan}
+              disabled={subticket}
+              onChange={(e) => {
+                setAutoPlan(e.target.checked)
+                // Auto-approve without auto-plan is refused, so unchecking
+                // the plan clears the approve mark with it.
+                if (!e.target.checked) setAutoApprove(false)
+              }}
+              className="mt-0.5"
+            />
+            <span>
+              Auto-plan
+              <span className="block text-[0.71875rem] text-fg-subtle">
+                Plan starts as soon as a run slot frees up.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={autoApprove}
+              disabled={subticket || !autoPlan}
+              onChange={(e) => setAutoApprove(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              Auto-approve
+              <span className="block text-[0.71875rem] text-fg-subtle">
+                An approved plan sends its subtickets to execution.
+              </span>
+            </span>
+          </label>
+        </div>
         <div className="flex flex-col gap-1 text-[0.78125rem] text-fg-subtle">
           <span className="flex items-center gap-2">
             Description (markdown)

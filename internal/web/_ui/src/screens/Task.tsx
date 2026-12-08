@@ -200,7 +200,7 @@ export function Task({ id = '' }: { id?: string }) {
   const isParent = kids.length > 0
   const waits = waitsFor(t, tickets)
 
-  const change = async (patch: { status?: TicketStatus; dependsOn?: string[] }) => {
+  const change = async (patch: { status?: TicketStatus; dependsOn?: string[]; autoApprove?: boolean }) => {
     setError('')
     try {
       await api.updateTicket(project, t.id, patch)
@@ -486,6 +486,25 @@ export function Task({ id = '' }: { id?: string }) {
                 <TicketLink id={b.id} all={tickets} />
               </div>
             ))}
+          </Section>
+          <Section title="Automation">
+            <label className="flex items-start gap-2 text-fg-muted">
+              <input
+                type="checkbox"
+                checked={!!t.autoApprove}
+                disabled={busy || !t.autoPlan}
+                onChange={(e) => void change({ autoApprove: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>
+                Auto-approve
+                <span className="block text-[0.6875rem] text-fg-subtle">
+                  {t.autoPlan
+                    ? 'An approved plan sends its subtickets to execution.'
+                    : 'Needs auto-plan, which this ticket does not have.'}
+                </span>
+              </span>
+            </label>
           </Section>
           <Section title="Repository">{t.repo || name}</Section>
         </aside>
