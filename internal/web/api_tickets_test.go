@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -31,6 +32,11 @@ type ticketsBackend struct {
 	tickets []Ticket
 	patched TicketPatch
 	decided string
+	// failFiles makes AddAttachment fail, and failDelete makes the rollback's
+	// DeleteTicket fail too - the case where a dispatcher already took the
+	// ticket and it cannot be removed.
+	failFiles  bool
+	failDelete bool
 }
 
 func (b *ticketsBackend) Tickets(_ context.Context, project string) ([]Ticket, error) {
@@ -63,9 +69,9 @@ func (b *ticketsBackend) CreateTicket(_ context.Context, project string, req New
 	if req.Parent == "TCK-2" {
 		return Ticket{}, Conflict("TCK-2 is a subticket and cannot have subtickets")
 	}
-	t := Ticket{ID: "TCK-9", Title: req.Title, Status: "open", By: "you", DependsOn: req.DependsOn,
-		Attachments: []TicketAttachment{}}
 	b.tmu.Lock()
+	t := Ticket{ID: "TCK-9", Title: req.Title, Status: "open", By: "you", DependsOn: req.DependsOn,
+		Attachments: []TicketAttachment{}, AutoPlan: req.AutoPlan, AutoApprove: req.AutoApprove}
 	b.tickets = append(b.tickets, t)
 	b.tmu.Unlock()
 	return t, nil
@@ -83,8 +89,19 @@ func (b *ticketsBackend) CommentTicket(_ context.Context, project, id, text stri
 }
 
 func (b *ticketsBackend) DeleteTicket(_ context.Context, project, id string) error {
+	b.tmu.Lock()
+	defer b.tmu.Unlock()
+	if b.failDelete {
+		return Conflict(id + " is running; it cannot be deleted now")
+	}
 	if id == "TCK-1" {
 		return Conflict("TCK-1 has subtickets; close it instead")
+	}
+	for i, t := range b.tickets {
+		if t.ID == id {
+			b.tickets = append(b.tickets[:i], b.tickets[i+1:]...)
+			break
+		}
 	}
 	return nil
 }
@@ -346,6 +363,9 @@ func (b *ticketsBackend) AddAttachment(_ context.Context, project, id string, fi
 	}
 	b.tmu.Lock()
 	defer b.tmu.Unlock()
+	if b.failFiles {
+		return nil, errors.New("the disk is full")
+	}
 	for i := range b.tickets {
 		if b.tickets[i].ID != id {
 			continue
@@ -586,6 +606,90 @@ func TestTicketAttachmentServesBytesAndRefuses(t *testing.T) {
 	}
 	if res := api(t, srv, http.MethodPost, "/api/projects/PRJ-1/tickets/TCK-1/attachments/att-1", ""); res.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST attachment = %d, want 405", res.StatusCode)
+	}
+}
+
+func TestTicketJSONCarriesAutomationSettings(t *testing.T) {
+	srv, b := newTicketsServer(t)
+	// The create passes the settings through and the answer carries them.
+	res := api(t, srv, http.MethodPost, "/api/projects/PRJ-1/tickets",
+		`{"title":"auto","autoPlan":true,"autoApprove":true}`)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d %s", res.StatusCode, readBody(t, res))
+	}
+	got := decode[Ticket](t, res)
+	if !got.AutoPlan || !got.AutoApprove {
+		t.Errorf("created = %+v, want both automation settings on", got)
+	}
+	// Absent fields leave both off, and the list and the card carry them too.
+	res = api(t, srv, http.MethodPost, "/api/projects/PRJ-1/tickets", `{"title":"plain"}`)
+	plain := decode[Ticket](t, res)
+	if plain.AutoPlan || plain.AutoApprove {
+		t.Errorf("plain = %+v, want both off", plain)
+	}
+	all := decode[[]Ticket](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets", ""))
+	var found, plainFound bool
+	for _, tk := range all {
+		switch tk.Title {
+		case "auto":
+			found = true
+			if !tk.AutoPlan || !tk.AutoApprove {
+				t.Errorf("listed auto = %+v, want the settings on", tk)
+			}
+		case "plain":
+			plainFound = true
+			if tk.AutoPlan || tk.AutoApprove {
+				t.Errorf("listed plain = %+v, want both off", tk)
+			}
+		}
+	}
+	if !found || !plainFound {
+		t.Errorf("list = %+v, want both created tickets", all)
+	}
+	// The patch carries autoApprove and nothing else of the new fields.
+	res = api(t, srv, http.MethodPatch, "/api/projects/PRJ-1/tickets/TCK-9", `{"autoApprove":false}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("patch = %d %s", res.StatusCode, readBody(t, res))
+	}
+	b.tmu.Lock()
+	patched := b.patched
+	b.tmu.Unlock()
+	if patched.AutoApprove == nil || *patched.AutoApprove {
+		t.Errorf("patched = %+v, want autoApprove false passed through", patched)
+	}
+	if patched.Status != nil || patched.DependsOn != nil {
+		t.Errorf("patched = %+v, want nothing else touched", patched)
+	}
+}
+
+func TestCreateTicketMultipartTakesTheTicketBackWhenFilesFail(t *testing.T) {
+	srv, b := newTicketsServer(t)
+	b.tmu.Lock()
+	b.failFiles = true
+	b.tmu.Unlock()
+	body, ct := multipartCreate(t, `{"title":"with files"}`, map[string]string{"note.txt": "hello"})
+	res := postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("a failed file write = %d %s, want 500", res.StatusCode, readBody(t, res))
+	}
+	// The ticket is gone from the backend, so a dispatcher can never pick it up.
+	for _, tk := range decode[[]Ticket](t, api(t, srv, http.MethodGet, "/api/projects/PRJ-1/tickets", "")) {
+		if tk.ID == "TCK-9" {
+			t.Error("the ticket stayed in the backend after its files failed")
+		}
+	}
+	// When the take-back itself is refused - a dispatcher already started the
+	// ticket - the answer says the ticket stayed rather than hiding it.
+	b.tmu.Lock()
+	b.failDelete = true
+	b.tmu.Unlock()
+	body, ct = multipartCreate(t, `{"title":"with files"}`, map[string]string{"note.txt": "hello"})
+	res = postMultipart(t, srv, "/api/projects/PRJ-1/tickets", body, ct)
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("a failed take-back = %d %s, want 500", res.StatusCode, readBody(t, res))
+	}
+	if got := readBody(t, res); !strings.Contains(got, "stayed") {
+		t.Errorf("a refused take-back = %q, want the answer to say the ticket stayed", got)
 	}
 }
 

@@ -37,7 +37,7 @@ func (b *webBackend) CreateTicket(_ context.Context, project string, req web.New
 	}
 	v, err := b.tickets.Create(project, runner.NewTicket{
 		Repo: req.Repo, Title: req.Title, Body: req.Body, Parent: req.Parent,
-		DependsOn: req.DependsOn, By: "you",
+		DependsOn: req.DependsOn, By: "you", AutoPlan: req.AutoPlan, AutoApprove: req.AutoApprove,
 	})
 	if err != nil {
 		return web.Ticket{}, webTicketError(err)
@@ -51,7 +51,9 @@ func (b *webBackend) UpdateTicket(_ context.Context, project, id string, req web
 		return web.Ticket{}, err
 	}
 	before, _ := b.tickets.Get(project, id)
-	v, err := b.tickets.Update(project, id, runner.TicketPatch{Status: req.Status, DependsOn: req.DependsOn})
+	v, err := b.tickets.Update(project, id, runner.TicketPatch{
+		Status: req.Status, DependsOn: req.DependsOn, AutoApprove: req.AutoApprove,
+	})
 	if err != nil {
 		return web.Ticket{}, webTicketError(err)
 	}
@@ -151,7 +153,7 @@ func webTicket(v runner.TicketView) web.Ticket {
 		ID: v.ID, Repo: v.Repo, Title: v.Title, Body: v.Body, Status: v.Status, Parent: v.Parent,
 		DependsOn: append([]string{}, v.DependsOn...), By: v.By, Created: v.Created, Updated: v.Updated,
 		Comments: []web.TicketComment{}, Runs: append([]string{}, v.Runs...), Runnable: v.Runnable,
-		MergePending: v.MergePending,
+		MergePending: v.MergePending, AutoPlan: v.AutoPlan, AutoApprove: v.AutoApprove,
 	}
 	for _, c := range v.Comments {
 		t.Comments = append(t.Comments, web.TicketComment{At: c.At, By: c.By, Text: c.Text})

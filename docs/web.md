@@ -227,9 +227,9 @@ Signing out does not close WebSockets that are already open on other devices.
 | `PATCH /api/projects/{id}` | `{slots?, paused?, shell?}`; 200 with the project, 400 out of range, 404 |
 | `GET /api/projects/{id}/repos` | the git checkouts under the project, discovered on demand |
 | `GET /api/projects/{id}/tickets` | the project's tickets, oldest first; `?status=` and `?parent=` filter |
-| `POST /api/projects/{id}/tickets` | `{repo, title, body, parent, dependsOn}`; 201 |
+| `POST /api/projects/{id}/tickets` | `{repo, title, body, parent, dependsOn, autoPlan?, autoApprove?}`; 201 |
 | `GET /api/projects/{id}/tickets/{tid}` | one ticket with its comments |
-| `PATCH /api/projects/{id}/tickets/{tid}` | `{status?, dependsOn?}`; 200 with the ticket |
+| `PATCH /api/projects/{id}/tickets/{tid}` | `{status?, dependsOn?, autoApprove?}`; 200 with the ticket |
 | `POST /api/projects/{id}/tickets/{tid}/comments` | `{text}`; 201 |
 | `DELETE /api/projects/{id}/tickets/{tid}` | deletes the ticket; 204 |
 | `POST /api/projects/{id}/tickets/{tid}/run` | starts a run on a runnable ticket; 201 with the run, 409 with why not |
@@ -856,6 +856,14 @@ resolve the target at all: every request gets Vite's own 502 and the daemon
 never sees it.
 
 The proxy sends the daemon's own origin rather than `http://localhost:5173`, so
+the dev cycle needs no `--origin`. Sign in by opening the dev server once with
+the token the daemon printed: `http://localhost:5173/?token=...`.
+
+The sources are under `internal/web/_ui`. The leading underscore is not
+decoration: the Go tool skips directories named that way, and without it
+`go build ./...` walks `node_modules` and compiles whatever Go files an npm
+dependency happens to ship.
+t:5173`, so
 the dev cycle needs no `--origin`. Sign in by opening the dev server once with
 the token the daemon printed: `http://localhost:5173/?token=...`.
 

@@ -544,3 +544,92 @@ func TestBlockMovesOnlyARunnableReadyTicket(t *testing.T) {
 		t.Errorf("unknown ticket = %v, want ErrNoTicket", err)
 	}
 }
+
+func TestAutomationSettingsSurviveARestartAndNormalize(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	ts, _ := newTestTickets(t, dir)
+	plan := mustCreate(t, ts, NewTicket{Title: "plan", By: "you", AutoPlan: true, AutoApprove: true})
+	if !plan.AutoPlan || !plan.AutoApprove {
+		t.Fatalf("created = %+v, want both automation settings on", plan)
+	}
+	// Auto-approve without auto-plan has nothing to approve, so it is normalized off.
+	plain := mustCreate(t, ts, NewTicket{Title: "plain", By: "you", AutoApprove: true})
+	if plain.AutoPlan || plain.AutoApprove {
+		t.Errorf("plain = %+v, want both off (auto-approve needs auto-plan)", plain)
+	}
+	// A subticket never automates.
+	parent := mustCreate(t, ts, NewTicket{Title: "goal", By: "you", AutoPlan: true})
+	kid := mustCreate(t, ts, NewTicket{Title: "kid", Parent: parent.ID, AutoPlan: true, AutoApprove: true})
+	if kid.AutoPlan || kid.AutoApprove {
+		t.Errorf("subticket = %+v, want both automation settings off", kid)
+	}
+
+	again, _ := newTestTickets(t, dir)
+	for _, tk := range []TicketView{plan, plain, parent, kid} {
+		v, err := again.Get("PRJ-1", tk.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.AutoPlan != tk.AutoPlan || v.AutoApprove != tk.AutoApprove {
+			t.Errorf("%s after restart = plan %v approve %v, want plan %v approve %v",
+				tk.ID, v.AutoPlan, v.AutoApprove, tk.AutoPlan, tk.AutoApprove)
+		}
+	}
+}
+
+func TestAnOldRecordWithoutAutomationSettingsReadsBackOff(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "projects", "PRJ-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"next":2,"tickets":[{"id":"TCK-1","repo":"","title":"old","body":"","status":"open",` +
+		`"by":"you","created":"2026-10-09T12:00:00Z","updated":"2026-10-09T12:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "projects", "PRJ-1", "tickets.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := newTestTickets(t, dir)
+	v, err := ts.Get("PRJ-1", "TCK-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.AutoPlan || v.AutoApprove {
+		t.Errorf("old record = plan %v approve %v, want both off", v.AutoPlan, v.AutoApprove)
+	}
+}
+
+func TestPatchAutoApproveTurnsItOnAndOff(t *testing.T) {
+	ts, told := newTestTickets(t, "")
+	plan := mustCreate(t, ts, NewTicket{Title: "plan", AutoPlan: true})
+	plain := mustCreate(t, ts, NewTicket{Title: "plain"})
+
+	// Absent leaves the mark as it is and announces nothing.
+	n := len(*told)
+	if _, err := ts.Update("PRJ-1", plan.ID, TicketPatch{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*told) != n {
+		t.Errorf("announced %v, want nothing for an empty patch", *told)
+	}
+	// Turning it on needs auto-plan.
+	_, err := ts.Update("PRJ-1", plain.ID, TicketPatch{AutoApprove: ptr(true)})
+	refusal(t, err, "auto-approve needs auto-plan")
+	// On, then off again; both are announced like any other change.
+	v, err := ts.Update("PRJ-1", plan.ID, TicketPatch{AutoApprove: ptr(true)})
+	if err != nil || !v.AutoApprove {
+		t.Fatalf("approve on = %+v, %v", v, err)
+	}
+	if len(*told) != n+1 || (*told)[n] != "PRJ-1/"+plan.ID {
+		t.Errorf("announced %v, want the ticket once", *told)
+	}
+	v, err = ts.Update("PRJ-1", plan.ID, TicketPatch{AutoApprove: ptr(false)})
+	if err != nil || v.AutoApprove {
+		t.Fatalf("approve off = %+v, %v", v, err)
+	}
+	// A subticket never carries the mark.
+	parent := mustCreate(t, ts, NewTicket{Title: "goal", AutoPlan: true})
+	kid := mustCreate(t, ts, NewTicket{Title: "kid", Parent: parent.ID})
+	_, err = ts.Update("PRJ-1", kid.ID, TicketPatch{AutoApprove: ptr(true)})
+	refusal(t, err, "auto-approve needs auto-plan")
+}
