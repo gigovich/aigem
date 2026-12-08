@@ -132,21 +132,17 @@ and `-v` do the same but only as the first argument.
 | Flag                    | Default | What it does                                       |
 | ----------------------- | ------- | -------------------------------------------------- |
 | `--compact-auto`        | `true`  | enable automatic context compaction                |
-| `--compact-at-pct`      | `75`    | context % at which to summarize (see below)        |
 | `--evict-at-pct`        | `65`    | context % at which to evict old tool output        |
 | `--compact-keep-turns`  | `10`    | recent messages kept verbatim across summarization |
 | `--compact-keep-tools`  | `8`     | recent tool results kept verbatim during eviction  |
 
-The `--compact-at-pct` default, and the value every `aigem web` run uses (chats, ticket and
-plan runs), comes from `compactAtPct` in `~/.config/aigem/settings.json`, for example
-`{"compactAtPct": 72}`. It must be 70-80, otherwise 75 is used: below 70 a summary would come
-before, or right after, the cheaper eviction of old tool output at 65%; above 80 the hard trim at
-85% acts first. `aigem web` reads it when a run starts, so no restart is needed; an open chat
-keeps the value it started with. `aigem web` always evicts at 65% and keeps the last 8 tool
-results.
+A summary comes when the context is within a reserve of the window (15%, at least 16k tokens,
+at most a quarter; see [the TUI guide](tui.md)), not at a percent you set. The
+`--compact-at-pct` flag and the `compactAtPct` setting are gone: the setting is ignored.
+`aigem web` always evicts at 65% and keeps the last 8 tool results.
 
 Subagents and forked skills are never summarized, but they use their parent's context window for
-the hard trim at 85%, and for the eviction of old tool output when auto-compaction is on. A
+the hard trim, and for the eviction of old tool output when auto-compaction is on. A
 subagent that still overflows fails, and its parent's `task` call gets the error with the server's
 reason.
 

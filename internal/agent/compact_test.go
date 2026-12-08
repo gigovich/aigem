@@ -44,9 +44,9 @@ func sample() []llm.Message {
 		{Role: llm.RoleSystem, Content: "sys"},
 		usr("original goal"),
 		call("r1", "read_file", `{"path":"a.go"}`),
-		toolRes("r1", "read_file", strings.Repeat("AAAA", 100)),
+		toolRes("r1", "read_file", "    1| "+strings.Repeat("AAAA", 100)),
 		call("r2", "read_file", `{"path":"a.go"}`),
-		toolRes("r2", "read_file", strings.Repeat("BBBB", 100)),
+		toolRes("r2", "read_file", "    1| "+strings.Repeat("BBBB", 100)),
 		call("l1", "list_dir", `{"path":"."}`),
 		toolRes("l1", "list_dir", strings.Repeat("CCCC", 100)),
 		asst("done"),
@@ -117,13 +117,13 @@ func TestEvictKeepsEveryPartOfAFileReadInRanges(t *testing.T) {
 		call("r2", "read_file", `{"path":"a.go","offset":600}`),
 		toolRes("r2", "read_file", "part two"),
 		call("r3", "read_file", `{"path":"a.go","offset":1}`),
-		toolRes("r3", "read_file", "part one again"),
+		toolRes("r3", "read_file", "    1| part one again"),
 	}
 	out, _ := evictToolResults(msgs, 4, len(msgs))
 	if !strings.HasPrefix(out[2].Content, "[output elided") {
 		t.Fatalf("a repeated read of the same range should be elided, got %q", out[2].Content)
 	}
-	if out[4].Content != "part two" || out[6].Content != "part one again" {
+	if out[4].Content != "part two" || out[6].Content != "    1| part one again" {
 		t.Fatal("a read of another range of the same file was elided")
 	}
 }
@@ -354,7 +354,8 @@ func TestMaybeCompactTriggersByPressure(t *testing.T) {
 	ag.SetMessages(sample()[1:])
 
 	// Below threshold: no-op (no summary spliced in).
-	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 1 << 20, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 10, KeepTools: 4})
+	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 1 << 20, Summarize: true, EvictAtPct: 50, KeepTurns: 10,
+		KeepTools: 4})
 	before := len(ag.Messages())
 	ag.maybeCompact(context.Background(), Events{})
 	if got := len(ag.Messages()); got != before {
@@ -362,11 +363,12 @@ func TestMaybeCompactTriggersByPressure(t *testing.T) {
 	}
 
 	// Tiny window forces high pressure -> summarization runs.
-	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 10, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4})
+	ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 10, Summarize: true, EvictAtPct: 50, KeepTurns: 2,
+		KeepTools: 4})
 	var notices []string
 	onNotice := func(s string) { notices = append(notices, s) }
 	ag.maybeCompact(context.Background(), Events{OnNotice: onNotice})
-	if len(notices) == 0 || !strings.Contains(notices[0], "over the 70% limit, auto-compacting") {
+	if len(notices) == 0 || !strings.Contains(notices[0], "of the window, auto-compacting") {
 		t.Fatalf("an automatic compaction should say why it ran, got %q", notices)
 	}
 	found := false
@@ -401,7 +403,7 @@ func TestFitContextEvictsOversizedTail(t *testing.T) {
 	if msgs[5].Content != strings.Repeat("N", 4000) {
 		t.Fatal("the most recent tool result must be kept verbatim")
 	}
-	if got, budget := ag.accurateTokens(context.Background()), ctxSize*fitContextPct/100; got > budget {
+	if got, budget := ag.accurateTokens(context.Background()), fitAt(ctxSize); got > budget {
 		t.Fatalf("still over budget after fit: %d > %d", got, budget)
 	}
 }
@@ -422,7 +424,7 @@ func TestFitContextTruncatesAsLastResort(t *testing.T) {
 	if !strings.Contains(msgs[1].Content, "[truncated to fit context]") {
 		t.Fatal("oversized message was not truncated")
 	}
-	if got, budget := ag.accurateTokens(context.Background()), ctxSize*fitContextPct/100; got > budget {
+	if got, budget := ag.accurateTokens(context.Background()), fitAt(ctxSize); got > budget {
 		t.Fatalf("still over budget after truncation: %d > %d", got, budget)
 	}
 }
@@ -442,7 +444,7 @@ func TestFitContextNoopWithoutCtxSize(t *testing.T) {
 func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
 	parent := newCompactAgent(t, &fakeClient{})
 	parent.SetCompaction(CompactConfig{
-		Auto: true, CtxSize: 10, CompactAtPct: 70, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4,
+		Auto: true, CtxSize: 10, Summarize: true, EvictAtPct: 50, KeepTurns: 2, KeepTools: 4,
 	})
 	ctx := WithActivation(context.Background(), agentActivation{parent})
 
@@ -461,5 +463,67 @@ func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
 	}
 	if !evicted {
 		t.Fatal("a subagent over the limit should evict its old tool output")
+	}
+}
+
+func TestAReadThatALaterReadCoversIsDroppedEveryRound(t *testing.T) {
+	msgs := []llm.Message{
+		usr("goal"),
+		call("r1", "read_file", `{"path":"a.go","offset":100,"limit":50}`),
+		toolRes("r1", "read_file", strings.Repeat("    1| lines 100-149\n", 50)),
+		call("r2", "read_file", `{"path":"a.go","offset":1,"limit":120}`),
+		toolRes("r2", "read_file", strings.Repeat("    1| lines 1-120\n", 50)),
+		call("r3", "read_file", `{"path":"./a.go"}`),
+		toolRes("r3", "read_file", strings.Repeat("    1| lines 1-300\n", 50)),
+		call("r4", "read_file", `{"path":"a.go","offset":250,"limit":100}`),
+		toolRes("r4", "read_file", strings.Repeat("    1| lines 250-349\n", 50)),
+		call("r5", "read_file", `{"path":"b.go"}`),
+		toolRes("r5", "read_file", strings.Repeat("    1| b.go lines 1-300\n", 50)),
+		call("r6", "read_file", `{"path":"b.go","offset":1,"limit":40}`),
+		toolRes("r6", "read_file", strings.Repeat("    1| b.go lines 1-40\n", 50)),
+		call("r7", "read_file", `{"path":"b.go"}`),
+		toolRes("r7", "read_file", "    1| b.go\n\n... [lines 1-20 of 900. To read on, call read_file with offset=21.]"),
+		call("r8", "read_file", `{"path":"b.go","offset":50,"limit":10}`),
+		toolRes("r8", "read_file", "error: no such file"),
+	}
+	ag := newCompactAgent(t, &fakeClient{})
+	ag.SetMessages(msgs)
+	ag.SetCompaction(CompactConfig{Auto: true})
+	ag.maybeCompact(context.Background(), Events{})
+
+	out := ag.Messages()[1:]
+	for i, want := range []bool{true, true, false, false, false, false, false, false} {
+		if got := strings.HasPrefix(out[2+2*i].Content, "[output elided"); got != want {
+			t.Errorf("read r%d elided = %v, want %v", i+1, got, want)
+		}
+	}
+}
+
+func TestTheSummaryComesAReserveBelowTheWindowAndTheHardTrimAfterIt(t *testing.T) {
+	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 98304, 128 * 1024, 1 << 20} {
+		evict, summary, fit := ctx*65/100, summaryAt(ctx), fitAt(ctx)
+		if evict >= summary || summary >= fit || fit >= ctx {
+			t.Errorf("window %d: evict %d, summary %d, fit %d are out of order", ctx, evict, summary, fit)
+		}
+	}
+	if got := summaryAt(98304); got != 98304-16*1024 {
+		t.Errorf("summary on a 96k window at %d, want the 16k reserve", got)
+	}
+	if fit := fitAt(98304); fit+8192 > 98304-4*1024 {
+		t.Errorf("hard trim at %d leaves no room for an 8k reply and a margin", fit)
+	}
+}
+
+func TestTheHardTrimCutsTheGoalOnlyWhenNothingElseIsLeft(t *testing.T) {
+	ag := newCompactAgent(t, &fakeClient{})
+	goal := strings.Repeat("G", 4000)
+	ag.SetMessages([]llm.Message{usr(goal), asst(strings.Repeat("A", 1000))})
+	ag.halveLargest()
+	if msgs := ag.Messages(); msgs[1].Content != goal || len(msgs[2].Content) >= 1000 {
+		t.Fatal("the goal was cut while another message could be")
+	}
+	ag.SetMessages([]llm.Message{usr(goal), asst("ok")})
+	if !ag.halveLargest() || ag.Messages()[1].Content == goal {
+		t.Fatal("the goal must still be cut when it is the only large message")
 	}
 }

@@ -7,7 +7,7 @@ The model can call these. All file paths are sandboxed under `--cwd` - see
 
 | Tool         | Purpose                                                       | Confirmation |
 | ------------ | ------------------------------------------------------------- | ------------ |
-| `read_file`  | Read a text file, line-numbered, 20 KB per call               | no           |
+| `read_file`  | Read a text file, line-numbered, 300 lines per call           | no           |
 | `write_file` | Create a file or fully replace its contents                   | yes          |
 | `edit_file`  | Replace an exact text fragment in an existing file            | yes          |
 | `list_dir`   | List a directory                                              | no           |
@@ -26,10 +26,14 @@ configured; `open_url` and `browser_action` need the **browser** backend
 specifically, so they are absent when Brave is the provider. `skill` appears only
 when at least one model-invocable skill was discovered.
 
-`read_file` returns at most about 20 KB per call, line numbers included, cut at a line end; a
-longer line is cut. A longer file ends with
-`[lines 1-N of M. To read on, call read_file with offset=N+1.]`, and `offset` (first line, from 1)
-with `limit` (line count) reads just the part needed.
+`read_file` returns 300 lines per call, or `limit` lines, and never more than about 20 KB, line
+numbers included, cut at a line end; a longer line is cut. A longer file ends with
+`[lines 1-N of M. To read on, call read_file with offset=N+1; pass limit for more lines at once.]`,
+and `offset` (first line, from 1) with `limit` (line count) reads just the part needed.
+
+`bash` output over 16 KB keeps its first 4 KB and last 8 KB. From the cut middle it keeps the lines
+that report a failure (`FAIL`, `panic`, `error`, up to 4 KB), so a long test run never hides one,
+with a note saying how much was cut.
 
 `write_file`, `edit_file`, and `bash` prompt for confirmation in the TUI before
 running. For changes to existing files the model uses `edit_file` (exact

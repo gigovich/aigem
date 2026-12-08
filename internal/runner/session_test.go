@@ -670,7 +670,7 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 		// is 1 because summarization refuses to touch a conversation shorter
 		// than the verbatim tail it is told to keep.
 		Compact: agent.CompactConfig{
-			Auto: true, CtxSize: 4000, CompactAtPct: 10, EvictAtPct: 5, KeepTurns: 1, KeepTools: 1,
+			Auto: true, CtxSize: 4000, Summarize: true, EvictAtPct: 5, KeepTurns: 1, KeepTools: 1,
 		},
 	})
 	t.Cleanup(s.Local.Close)
@@ -768,7 +768,7 @@ func TestCompactionInheritsTheSessionsContextWindow(t *testing.T) {
 		System:  "SYSTEM",
 		CtxSize: 4000,
 		// Deliberately no CtxSize: the session's own is the only one there is.
-		Compact: agent.CompactConfig{Auto: true, CompactAtPct: 10, EvictAtPct: 5, KeepTurns: 1},
+		Compact: agent.CompactConfig{Auto: true, Summarize: true, EvictAtPct: 5, KeepTurns: 1},
 	})
 	t.Cleanup(s.Local.Close)
 
@@ -846,7 +846,7 @@ func TestSwitchModelUsesWhatTheSessionWasBuiltWith(t *testing.T) {
 		// A window nothing can fill, so anything compacted after the switch was
 		// compacted against the new model's, by the policy set here.
 		Compact: agent.CompactConfig{
-			Auto: true, CtxSize: 1 << 20, CompactAtPct: 10, EvictAtPct: 5, KeepTurns: 1,
+			Auto: true, CtxSize: 1 << 20, Summarize: true, EvictAtPct: 5, KeepTurns: 1,
 		},
 	})
 	t.Cleanup(s.Local.Close)
@@ -963,7 +963,7 @@ func TestSpecEvictionSettingsReachTheAgent(t *testing.T) {
 		System:  "SYSTEM",
 		// Summarization is out of reach at 90%, so only eviction can act.
 		Compact: agent.CompactConfig{
-			Auto: true, CtxSize: 20000, CompactAtPct: 90, EvictAtPct: 1, KeepTurns: 1, KeepTools: 1,
+			Auto: true, CtxSize: 20000, Summarize: true, EvictAtPct: 1, KeepTurns: 1, KeepTools: 1,
 		},
 	})
 	t.Cleanup(s.Local.Close)

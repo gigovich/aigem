@@ -92,11 +92,18 @@ window. That window comes from the selected model and follows a `/model` switch;
    placeholder. The tool call itself is
    kept, and the most recent `--compact-keep-tools` results plus the verbatim tail
    stay intact.
-2. The same pass drops duplicate `read_file` outputs, keeping only the latest read
-   of a path and line range, and any read of a file edited since.
-3. At `--compact-at-pct` (default 75%, or `compactAtPct` in `~/.config/aigem/settings.json`,
-   70-80) older turns are summarized into a single `<summary>` message, preserving the system
-   prompt, the original goal, and the most recent `--compact-keep-turns` messages verbatim.
+2. The same pass drops any read of a file edited since. A `read_file` output that a later read
+   of the same file covers (the same lines or more) is dropped every round, at any size.
+3. When the context comes within a reserve of the window, older turns are summarized into a
+   single `<summary>` message (goal, decisions, files touched, errors, what is done and how it
+   was verified, todo, next step), preserving the system prompt, the original goal (a ticket
+   run's ticket), and the most recent `--compact-keep-turns` messages verbatim. The reserve is
+   15% of the window, at least 16k tokens and at most a quarter: on a 96k window the summary comes
+   at 80k. A share of the window gave a small window too little room and a large one too much.
+
+Right before each call, a hard trim keeps the request within the window minus the reply and a
+margin (12k tokens or 1/8 of the window, at most 15%): 86k on a 96k window. It cuts the original
+goal only when nothing else is left.
 
 The used tokens are the provider's own count of the last request (`prompt_tokens`, which includes
 the tool schemas) plus an estimate for what was added since. When a rewrite makes that count stale,

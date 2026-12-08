@@ -6,34 +6,48 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/hooks"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/session"
+	"github.com/gigovich/aigem/internal/tools"
 )
 
 // CompactConfig controls automatic context compaction. The zero value disables
 // auto-compaction (Auto is false); manual Compact still works regardless.
 type CompactConfig struct {
-	Auto         bool // enable auto-compaction in Run
-	CtxSize      int  // model context window in tokens (pressure denominator)
-	CompactAtPct int  // summarization trigger (stage 3)
-	EvictAtPct   int  // tool-result eviction trigger (stage 1+2)
-	KeepTurns    int  // recent user turns kept verbatim across summarization
-	KeepTools    int  // recent tool results kept verbatim during eviction
+	Auto       bool // enable auto-compaction in Run
+	CtxSize    int  // model context window in tokens (pressure denominator)
+	Summarize  bool // stage 3 at summaryAt; off for a subagent, which only evicts
+	EvictAtPct int  // tool-result eviction trigger (stage 1+2)
+	KeepTurns  int  // recent user turns kept verbatim across summarization
+	KeepTools  int  // recent tool results kept verbatim during eviction
 }
+
+// summaryAt is where a conversation is summarized: a reserve below the window, so one more round
+// of tool output and the reply still fit, rather than a share of it, which leaves a small window
+// too little room and a large one too much. The reserve never takes more than a quarter of a small
+// window.
+func summaryAt(ctxSize int) int { return ctxSize - min(max(16*1024, ctxSize*15/100), ctxSize/4) }
+
+// fitAt is the most a request may hold: the rest of the window is the reply (8192 tokens by
+// default) and a 4k margin, at most 15% of a small window. It is always above summaryAt.
+func fitAt(ctxSize int) int { return ctxSize - min(max(12*1024, ctxSize/8), ctxSize*15/100) }
 
 // DefaultCompactConfig returns the built-in policy used when no flags override
 // it: aggressive thresholds suited to a slow local model.
 func DefaultCompactConfig() CompactConfig {
 	return CompactConfig{
-		Auto:         true,
-		CompactAtPct: config.DefaultCompactAtPct,
-		EvictAtPct:   65,
-		KeepTurns:    10,
-		KeepTools:    8,
+		Auto:       true,
+		Summarize:  true,
+		EvictAtPct: 65,
+		KeepTurns:  10,
+		KeepTools:  8,
 	}
 }
 
@@ -77,13 +91,18 @@ func safeBoundary(msgs []llm.Message, keepTurns int) int {
 }
 
 type fileRead struct {
-	path, key string
-	at        int
+	path        string
+	first, last int // the lines asked for
+	at          int
 }
 
-// fileCalls returns each read_file call by tool_call ID, keyed "path:offset:limit" for stage-2
-// dedup, with the index of the message that made it, and the index of the last message that edits
-// or writes each path.
+// covers reports whether r asked for every line o did.
+func (r fileRead) covers(o fileRead) bool {
+	return r.path == o.path && r.first <= o.first && r.last >= o.last
+}
+
+// fileCalls returns each read_file call by tool_call ID, with the lines it asked for and the index
+// of the message that made it, and the index of the last message that edits or writes each path.
 func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 	reads, edited := map[string]fileRead{}, map[string]int{}
 	for i, m := range msgs {
@@ -99,7 +118,12 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 			p := filepath.Clean(a.Path)
 			switch tc.Function.Name {
 			case "read_file":
-				reads[tc.ID] = fileRead{p, fmt.Sprintf("%s:%d:%d", p, max(a.Offset, 1), max(a.Limit, 0)), i}
+				limit := a.Limit
+				if limit <= 0 {
+					limit = tools.DefaultReadLines
+				}
+				first := max(a.Offset, 1)
+				reads[tc.ID] = fileRead{path: p, first: first, last: first + limit - 1, at: i}
 			case "edit_file", "write_file":
 				edited[p] = i
 			}
@@ -128,12 +152,7 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	keepFrom := len(toolIdx) - keepTools
 
 	reads, edited := fileCalls(msgs)
-	latestRead := map[string]int{}
-	for _, i := range toolIdx {
-		if r, ok := reads[msgs[i].ToolCallID]; ok {
-			latestRead[r.key] = i
-		}
-	}
+	covered := coveredReads(msgs, reads)
 
 	out := make([]llm.Message, len(msgs))
 	copy(out, msgs)
@@ -144,7 +163,7 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 		}
 		r, isRead := reads[out[i].ToolCallID]
 		at, wasEdited := edited[r.path]
-		staleRead := isRead && (latestRead[r.key] != i || (wasEdited && at >= r.at))
+		staleRead := covered[i] || isRead && wasEdited && at >= r.at
 		oldResult := pos < keepFrom
 		if !staleRead && !oldResult {
 			continue
@@ -162,6 +181,59 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	return out, freed
 }
 
+var (
+	readShown = regexp.MustCompile(`^ *\d+\| `)
+	readStop  = regexp.MustCompile(`\[lines \d+-(\d+) of \d+\. To read on`)
+)
+
+// coveredReads returns the indexes of read_file results a later read of the same file covers. Only
+// a result that shows the file counts, and only up to the line it stopped at.
+func coveredReads(msgs []llm.Message, reads map[string]fileRead) map[int]bool {
+	var seen []fileRead
+	out := map[int]bool{}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		r, ok := reads[msgs[i].ToolCallID]
+		if msgs[i].Role != llm.RoleTool || !ok {
+			continue
+		}
+		if slices.ContainsFunc(seen, func(n fileRead) bool { return n.covers(r) }) {
+			out[i] = true
+		}
+		if !readShown.MatchString(msgs[i].Content) {
+			continue
+		}
+		if m := readStop.FindStringSubmatch(msgs[i].Content); m != nil {
+			r.last, _ = strconv.Atoi(m[1])
+		}
+		seen = append(seen, r)
+	}
+	return out
+}
+
+// elideCoveredReads replaces every read_file result a later read covers, which is the same text
+// twice, wherever it is. It returns a new slice and the bytes freed.
+func elideCoveredReads(msgs []llm.Message) ([]llm.Message, int) {
+	reads, _ := fileCalls(msgs)
+	covered := coveredReads(msgs, reads)
+	freed := 0
+	var out []llm.Message
+	for i := range msgs {
+		elided := elidedToolResult(msgs[i].Name)
+		if !covered[i] || len(msgs[i].Content) <= len(elided) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(msgs)
+		}
+		freed += len(out[i].Content) - len(elided)
+		out[i].Content = elided
+	}
+	if out == nil {
+		return msgs, 0
+	}
+	return out, freed
+}
+
 // summaryPrompt is the instruction handed to the model for stage-3 summarization.
 const summaryPrompt = `You are compacting a coding-agent session so work continues in a fresh context
 where the raw history above is discarded and replaced by your summary. Maximize
@@ -174,7 +246,8 @@ Produce exactly these sections, wrapped in <summary></summary>:
 3. FILES TOUCHED: each path read/edited, its state (created/edited/pending),
    key symbols.
 4. ERRORS & FIXES: each error and how it was resolved, or that it is still open.
-5. CURRENT STATE: what works now, verified vs unverified.
+5. CURRENT STATE: what is done, and how each part was verified (the command
+   and its result) or that it is not verified yet.
 6. TODO: outstanding tasks as a priority-ordered checklist.
 7. OPEN QUESTIONS: unresolved decisions / needs user input.
 8. NEXT STEP: the single concrete next action.`
@@ -464,37 +537,39 @@ func messageText(m llm.Message) string {
 }
 
 // maybeCompact runs the auto-compaction cascade at a clean turn boundary. It is
-// a no-op when auto-compaction is off, without a context size, or below the
-// eviction threshold. Eviction (stage 1+2) runs at EvictAtPct; summarization
-// (stage 3) runs at CompactAtPct, which is 0 for a subagent, so it only evicts.
+// a no-op when auto-compaction is off. Every round it drops a read a newer read
+// covers; with a context size, eviction (stage 1+2) runs at EvictAtPct and
+// summarization (stage 3) at summaryAt, unless it is off, as for a subagent.
 func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	a.mu.Lock()
 	cfg := a.compact
 	a.mu.Unlock()
-	if !cfg.Auto || cfg.CtxSize <= 0 {
+	if !cfg.Auto {
 		return
 	}
-	pct := a.accurateTokens(ctx) * 100 / cfg.CtxSize
+	if msgs, freed := elideCoveredReads(a.messages); freed > 0 {
+		a.messages = msgs
+	}
+	if cfg.CtxSize <= 0 {
+		return
+	}
+	used := a.accurateTokens(ctx)
 	switch {
-	case cfg.CompactAtPct > 0 && pct >= cfg.CompactAtPct:
+	case cfg.Summarize && used >= summaryAt(cfg.CtxSize):
 		if _, err := a.compactNow(ctx, "", "auto", ev); err != nil {
 			notice(ev, "auto-compaction failed: "+err.Error())
 		}
-	case cfg.EvictAtPct > 0 && pct >= cfg.EvictAtPct:
+	case cfg.EvictAtPct > 0 && used*100/cfg.CtxSize >= cfg.EvictAtPct:
 		// Protect the recent verbatim tail: only evict results before the boundary.
 		boundary := safeBoundary(a.messages, cfg.KeepTurns)
 		newMsgs, freed := evictToolResults(a.messages, cfg.KeepTools, boundary)
 		if freed > 0 {
 			a.messages = newMsgs
-			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output", freed/4))
+			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output", freed*2/5))
 			a.reportUsage(ev)
 		}
 	}
 }
-
-// fitContextPct caps the share of the context window the conversation may
-// occupy right before a model call; the remainder is headroom for the reply.
-const fitContextPct = 85 // config.MaxCompactAtPct stays below it
 
 // fitContext is the hard backstop that guarantees the next request fits the
 // model context window. maybeCompact's percentage cascade protects a recent
@@ -510,7 +585,7 @@ func (a *Agent) fitContext(ctx context.Context, ev Events) {
 	if ctxSize <= 0 {
 		return
 	}
-	budget := ctxSize * fitContextPct / 100
+	budget := fitAt(ctxSize)
 	if a.accurateTokens(ctx) <= budget {
 		return
 	}
@@ -562,15 +637,24 @@ func (a *Agent) truncateLargest(ctx context.Context, budget int) bool {
 	return changed
 }
 
-// halveLargest cuts the largest message content but the system prompt in half, and reports
-// whether one was large enough to be worth cutting.
+// halveLargest cuts the largest message content in half, and reports whether one was large enough
+// to be worth cutting. The system prompt is never cut, and the goal (the first user message: a
+// ticket run's ticket) only when nothing else is left to cut.
 func (a *Agent) halveLargest() bool {
 	const marker = "\n... [truncated to fit context]"
-	idx, max := -1, 0
-	for i := 1; i < len(a.messages); i++ {
-		if n := len(a.messages[i].Content); n > max {
-			idx, max = i, n
+	goal := firstUserIndex(a.messages)
+	largest := func(skip int) (int, int) {
+		idx, size := -1, 0
+		for i := 1; i < len(a.messages); i++ {
+			if n := len(a.messages[i].Content); n > size && i != skip {
+				idx, size = i, n
+			}
 		}
+		return idx, size
+	}
+	idx, max := largest(goal)
+	if max < 256 {
+		idx, max = largest(-1)
 	}
 	if idx < 0 || max < 256 {
 		return false
@@ -617,7 +701,8 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 	a.fireHooks(ctx, hooks.EventPreCompact, hooks.Input{ToolName: trigger, Source: trigger}, ev)
 
 	if trigger == "auto" {
-		notice(ev, fmt.Sprintf("context is over the %d%% limit, auto-compacting...", cfg.CompactAtPct))
+		notice(ev, fmt.Sprintf("context is within %d tokens of the window, auto-compacting...",
+			cfg.CtxSize-summaryAt(cfg.CtxSize)))
 	} else {
 		notice(ev, "compacting context...")
 	}

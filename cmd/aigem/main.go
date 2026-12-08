@@ -223,8 +223,6 @@ func main() {
 	trustProjectSkills := flag.Bool("trust-project-skills", false,
 		"trust this project's current local skill definitions")
 	compactAuto := flag.Bool("compact-auto", true, "enable automatic context compaction")
-	compactAtPct := flag.Int("compact-at-pct", config.CompactAtPct(),
-		"context % at which to summarize (stage 3); compactAtPct in settings.json sets the default")
 	defCompact := agent.DefaultCompactConfig()
 	evictAtPct := flag.Int("evict-at-pct", defCompact.EvictAtPct,
 		"context % at which to evict old tool output (stage 1+2)")
@@ -311,12 +309,12 @@ func main() {
 	}
 
 	compactCfg := agent.CompactConfig{
-		Auto:         *compactAuto,
-		CtxSize:      *ctxSize,
-		CompactAtPct: *compactAtPct,
-		EvictAtPct:   *evictAtPct,
-		KeepTurns:    *keepTurns,
-		KeepTools:    *keepTools,
+		Auto:       *compactAuto,
+		CtxSize:    *ctxSize,
+		Summarize:  true,
+		EvictAtPct: *evictAtPct,
+		KeepTurns:  *keepTurns,
+		KeepTools:  *keepTools,
 	}
 
 	// First-run search setup: in an interactive front-end (TUI or REPL, never -p),

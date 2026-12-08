@@ -18,8 +18,24 @@ import (
 
 const maxReadBytes = 256 * 1024
 
-// readChunkBytes caps what one read_file call returns, line numbers included: about 6k tokens.
+// readChunkBytes caps what one read_file call returns, line numbers included: about 8k tokens.
 const readChunkBytes = 20 * 1024
+
+// DefaultReadLines is how many lines read_file returns without a limit: a whole file in one call
+// filled a small model's window in a few dozen reads.
+const DefaultReadLines = 300
+
+// Bash output past maxBashBytes keeps its first bashHeadBytes and last bashTailBytes, and the
+// lines of the cut middle that report a failure, up to bashFailBytes.
+const (
+	maxBashBytes  = 16 * 1024
+	bashHeadBytes = 4 * 1024
+	bashTailBytes = 8 * 1024
+	bashFailBytes = 4 * 1024
+)
+
+// failLine matches a line that reports a failed test, build or command, so a cut never hides one.
+var failLine = regexp.MustCompile(`(?i)\b(fail|failed|panic|error)\b|✗|×`)
 
 // bashWaitDelay bounds how long a finished or cancelled command is waited on
 // when something it started in the background still holds the output pipe. The
@@ -65,9 +81,10 @@ func (t *readFile) NeedsConfirm() bool { return false }
 func (t *readFile) Description() string {
 	return "Read a UTF-8 text file. Each line is prefixed with its line number and a '| ' marker so you " +
 		"can cite exact path:line; that 'NNN| ' prefix is NOT part of the file, so do not include it in " +
-		"edit_file old_string (copy only the text after the '| '). One call returns at most about 20 KB; " +
-		"a longer file ends with a note giving the offset to read next, and a longer line is cut. To read " +
-		"only the part you need, pass offset and limit, for example around a line number grep found."
+		"edit_file old_string (copy only the text after the '| '). Without limit one call returns 300 " +
+		"lines, and never more than about 20 KB; a longer file ends with a note giving the offset to read " +
+		"next, and a longer line is cut. Read only the part you need: grep for the line first, then pass " +
+		"offset and limit around it. Pass a larger limit to read more at once."
 }
 
 func (t *readFile) Schema() json.RawMessage {
@@ -76,7 +93,7 @@ func (t *readFile) Schema() json.RawMessage {
 		"properties":{
 			"path":{"type":"string","description":"File path relative to the working directory."},
 			"offset":{"type":"integer","description":"First line to read, counted from 1. Default 1."},
-			"limit":{"type":"integer","description":"Maximum number of lines to read. Default: up to the size cap."}
+			"limit":{"type":"integer","description":"Lines to read. Default 300; at most about 20 KB."}
 		},
 		"required":["path"]
 	}`)
@@ -107,6 +124,9 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	}
 	if len(data) == 0 {
 		return "(empty file)", nil
+	}
+	if a.Limit <= 0 {
+		a.Limit = DefaultReadLines
 	}
 	return readLines(string(data), a.Path, a.Offset, a.Limit)
 }
@@ -149,8 +169,8 @@ func readLines(s, path string, offset, limit int) (string, error) {
 		b.WriteString(ln)
 	}
 	if last < len(lines) {
-		fmt.Fprintf(&b, "\n... [lines %d-%d of %d. To read on, call read_file with offset=%d.]",
-			first, last, len(lines), last+1)
+		fmt.Fprintf(&b, "\n... [lines %d-%d of %d. To read on, call read_file with offset=%d; pass limit "+
+			"for more lines at once.]", first, last, len(lines), last+1)
 	}
 	return b.String(), nil
 }
@@ -391,7 +411,9 @@ func deniedBashPattern(cmd string) string {
 func (t *bashTool) Name() string       { return "bash" }
 func (t *bashTool) NeedsConfirm() bool { return true }
 func (t *bashTool) Description() string {
-	return "Run a shell command in the working directory and return combined stdout and stderr."
+	return "Run a shell command in the working directory and return combined stdout and stderr. Output " +
+		"over 16 KB keeps its start, its end and every line of the middle that reports a failure; " +
+		"filter long output yourself (grep, tail, a test's -run) to see the rest."
 }
 
 func (t *bashTool) Schema() json.RawMessage {
@@ -441,7 +463,25 @@ func (t *bashTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	if res == "" {
 		res = "(no output)"
 	}
-	return res, nil
+	return cutMiddle(res), nil
+}
+
+// cutMiddle keeps a long output's start and end, and from the middle only the lines that report a
+// failure, with a note saying what was cut.
+func cutMiddle(s string) string {
+	if len(s) <= maxBashBytes {
+		return s
+	}
+	head := strings.ToValidUTF8(s[:bashHeadBytes], "")
+	tail := strings.ToValidUTF8(s[len(s)-bashTailBytes:], "")
+	var fails strings.Builder
+	for line := range strings.Lines(s[bashHeadBytes : len(s)-bashTailBytes]) {
+		if failLine.MatchString(line) && fails.Len()+len(line) <= bashFailBytes {
+			fails.WriteString(line)
+		}
+	}
+	return fmt.Sprintf("%s\n... [%d bytes cut from the middle; the failure lines among them follow]\n%s"+
+		"... [end of the cut]\n%s", head, len(s)-len(head)-len(tail), fails.String(), tail)
 }
 
 // ---- grep ----

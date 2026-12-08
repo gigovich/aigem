@@ -11,7 +11,6 @@ import (
 
 	"github.com/gigovich/aigem/internal/agent"
 	"github.com/gigovich/aigem/internal/auth"
-	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/runner"
 	"github.com/gigovich/aigem/internal/store"
@@ -30,7 +29,7 @@ import (
 // terminal uses, stated again rather than shared, because `aigem web` takes no
 // flags for them yet and a daemon that silently ran at a different temperature
 // than the terminal would be a difference nobody could see. Compaction is shared
-// instead: agent.DefaultCompactConfig, with compactAtPct from settings.json.
+// instead: agent.DefaultCompactConfig.
 const (
 	webTemp         = 0.3
 	webRunTableName = "runs.json"
@@ -160,7 +159,7 @@ func (rt *webRuntime) openRun(ctx context.Context, req runner.RunRequest) (
 
 func webCompact(ctxSize int) agent.CompactConfig {
 	c := agent.DefaultCompactConfig()
-	c.CtxSize, c.CompactAtPct = ctxSize, config.CompactAtPct()
+	c.CtxSize = ctxSize
 	return c
 }
 

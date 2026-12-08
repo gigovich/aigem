@@ -366,7 +366,7 @@ func inheritContextLimit(ctx context.Context, sub *Agent) {
 	p.a.mu.Lock()
 	cfg := p.a.compact
 	p.a.mu.Unlock()
-	cfg.CompactAtPct = 0
+	cfg.Summarize = false
 	sub.SetCompaction(cfg)
 }
 

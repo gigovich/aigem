@@ -484,8 +484,8 @@ Editing files:
   spaces) and the same count. Do not re-indent, align, or tidy the snippet; do not add or drop tabs.
 - If an edit returns "old_string not found", the snippet did not match - do NOT resend the same
   edit, it will fail again. Re-read the file, then either anchor on a shorter unique single line, or
-  rewrite the whole file with write_file, but only after reading all of it (no "To read on" or
-  "line truncated" note).
+  rewrite the whole file with write_file, but only after reading all of it: every part up to the
+  last line (no "To read on" or "line truncated" note left unread).
 - Use write_file only to create a new file or to fully rewrite one: its content replaces the
   ENTIRE file, so never pass a partial snippet to write_file.
 

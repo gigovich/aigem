@@ -565,7 +565,8 @@ func TestReadFileReadsALineRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "    2| two\n    3| three\n\n... [lines 2-3 of 4. To read on, call read_file with offset=4.]"
+	want := "    2| two\n    3| three\n\n... [lines 2-3 of 4. To read on, call read_file with offset=4; " +
+		"pass limit for more lines at once.]"
 	if out != want {
 		t.Fatalf("got %q, want %q", out, want)
 	}
@@ -594,7 +595,8 @@ func TestReadFileStopsAtTheSizeCapAndSaysWhereToGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown := readChunkBytes / len("    1| "+line)
-	want := fmt.Sprintf("[lines 1-%d of 1000. To read on, call read_file with offset=%d.]", shown, shown+1)
+	want := fmt.Sprintf("[lines 1-%d of 1000. To read on, call read_file with offset=%d; "+
+		"pass limit for more lines at once.]", shown, shown+1)
 	if !strings.HasSuffix(out, want) {
 		t.Fatalf("missing the note on where to go on: %q", out[len(out)-120:])
 	}
@@ -811,5 +813,39 @@ func TestRelToShortensAgainstTheRootAndLeavesEscapesAlone(t *testing.T) {
 				t.Fatalf("RelTo(%q, %q) = %q, want %q", c.root, c.path, got, c.want)
 			}
 		})
+	}
+}
+
+func TestReadFileReturns300LinesWithoutALimit(t *testing.T) {
+	dir := t.TempDir()
+	r, err := NewRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("x\n", 1000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, r, "read_file", map[string]any{"path": "a.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[lines 1-300 of 1000. To read on, call read_file with offset=301;") {
+		t.Fatalf("missing the 300-line note: %q", out[len(out)-120:])
+	}
+}
+
+func TestALongCommandOutputKeepsItsEndsAndItsFailures(t *testing.T) {
+	filler := strings.Repeat("ok  \tpkg/fine\t0.1s\n", 2000)
+	out := cutMiddle("START\n" + filler + "--- FAIL: TestHidden\n" + filler + "END\n")
+	for _, want := range []string{"START", "--- FAIL: TestHidden", "bytes cut from the middle", "END"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("cut output lost %q", want)
+		}
+	}
+	if len(out) > maxBashBytes+bashFailBytes {
+		t.Errorf("cut output is %d bytes", len(out))
+	}
+	if short := "a\nb\n"; cutMiddle(short) != short {
+		t.Error("a short output must not change")
 	}
 }
