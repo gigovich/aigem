@@ -564,7 +564,7 @@ function SessionRow({
             onClick={onRemove}
             aria-label={`Delete ${run.title || run.id}`}
             title="Delete session"
-            className="grid size-5 flex-none place-items-center rounded-[0.25rem] text-fg-subtle hover:bg-s0 hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+            className="grid size-5 flex-none place-items-center rounded-[0.25rem] text-danger hover:bg-s0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
           >
             <svg
               aria-hidden="true"
