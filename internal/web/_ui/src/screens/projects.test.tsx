@@ -626,3 +626,21 @@ test('with no project chosen the select says so and offers no settings', async (
   expect(screen.queryByRole('button', { name: /^Settings for/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'New project' })).toBeInTheDocument()
 })
+
+test('switching the project moves the project-bound screens with it', async () => {
+  const user = userEvent.setup()
+  await mountApp({ projects: PROJECTS, path: '/settings/PRJ-0', runs: [RUN] })
+  const name = await screen.findByRole('textbox', { name: 'Name' })
+  await user.type(name, ' edited')
+  await user.selectOptions(await picker(), 'work')
+  expect(window.location.pathname).toBe('/settings/PRJ-1')
+  expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('work')
+
+  act(() => navigate({ screen: 'task', id: 'TCK-1' }))
+  await user.selectOptions(await picker(), 'aigem')
+  expect(window.location.pathname).toBe('/tickets')
+
+  act(() => navigate({ screen: 'run', id: RUN.id }))
+  await user.selectOptions(await picker(), 'work')
+  expect(window.location.pathname).toBe('/chat')
+})

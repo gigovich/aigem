@@ -21,6 +21,14 @@ const BOTTOM: Item[] = [
 
 type Props = { route: Route; onNewProject: () => void }
 
+/** Where a screen bound to one project goes when another project is chosen. */
+function afterSwitch(route: Route, project: string): Route | undefined {
+  if (route.screen === 'settings') return { screen: 'settings', id: project }
+  if (route.screen === 'task') return { screen: 'tickets' }
+  if ((route.screen === 'run' || route.screen === 'chat') && route.id) return { screen: 'chat' }
+  return undefined
+}
+
 /**
  * The navigation column.
  *
@@ -105,6 +113,8 @@ export function Sidebar({ route, onNewProject }: Props) {
               onChange={(e) => {
                 selectProject(e.target.value)
                 setNav(false)
+                const to = afterSwitch(route, e.target.value)
+                if (to) navigate(to)
               }}
               className={`h-6.5 min-w-0 flex-1 rounded-[0.3125rem] border border-line bg-bg px-1.5 text-[0.8125rem]
                 outline-none focus:border-primary ${current?.loadError ? 'text-attention' : 'text-fg'}`}

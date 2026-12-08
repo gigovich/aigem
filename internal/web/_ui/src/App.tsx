@@ -405,7 +405,7 @@ function Screen({
     case 'repos':
       return <Worktrees />
     case 'settings':
-      return <ProjectSettings id={route.id} />
+      return <ProjectSettings key={route.id} id={route.id} />
     case 'projects':
       return <ProjectSelect id={route.id} />
     default: {
