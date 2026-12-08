@@ -104,7 +104,7 @@ type ticketRun struct {
 	mu   sync.Mutex
 	gone bool
 	// continues counts the automatic continues after an empty answer.
-	continues atomic.Int32
+	continues int
 }
 
 func (tr *ticketRun) record(summary string) { tr.summary.Store(&summary) }
@@ -497,29 +497,25 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 }
 
 // maxAutoContinues is how many times a ticket run that ended a turn with an empty answer is sent on
-// by itself before its ticket blocks. A run its budget stopped blocks at once: the budget is the
-// run's, so another turn would stop again.
+// by itself before its ticket blocks. A run its budget stopped blocks at once, with its wrap-up.
 const maxAutoContinues = 5
 
 // continueOrBlock sends a run that ended with an empty answer on with a new turn, or blocks its
 // ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person
 // started in between takes the message in; ErrBusy, when that turn just ended, leaves it to them.
 func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
-	if tr.continues.Load() >= maxAutoContinues {
-		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** the run "+
-			"kept ending its turn with an empty answer without finishing.\n\n**To unblock:**\n"+
-			"1. Read what is left in the run's last message below.\n"+
-			"2. Narrow or split the ticket if the work is too big for one run.\n\n"+
-			"**The run's last message:**\n\n"+lastWords(ev), false)
+	if tr.continues >= maxAutoContinues {
+		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** the run kept ending its turn "+
+			"with an empty answer.\n\n**To unblock:** reply in the run to send it on, or check the model.", false)
 		return
 	}
-	n := tr.continues.Load() + 1
+	n := tr.continues + 1
 	text := fmt.Sprintf("Automatic continue (%d of %d): this turn stopped before the work was done. Go on from "+
 		"where you stopped and finish the ticket. Call ticket_done when the work is complete.",
 		n, maxAutoContinues)
 	switch err := t.runs.Apply(tr.run, RunOp{Op: OpSubmit, Text: text}); {
 	case err == nil:
-		tr.continues.Store(n)
+		tr.continues = n
 	case !errors.Is(err, uisession.ErrBusy):
 		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "the run could not be continued: "+err.Error(), false)
 	}

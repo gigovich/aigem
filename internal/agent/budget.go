@@ -1,6 +1,9 @@
 package agent
 
-import "time"
+import (
+	"regexp"
+	"time"
+)
 
 const (
 	// Conservative unattended defaults for a -p turn: generous enough for normal coding turns,
@@ -17,6 +20,9 @@ const (
 	RunBudgetMaxDuration    = 2 * time.Hour
 	RunBudgetMaxIdleRounds  = 60
 )
+
+// digits matches the numbers in a command's output: timings, counts and dates.
+var digits = regexp.MustCompile(`\d+`)
 
 // repeatWarnAt is the identical call that gets a warning in its result, before the repeat budget
 // stops the turn.

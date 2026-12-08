@@ -358,10 +358,10 @@ func reading(n int) []reply {
 	return out
 }
 
-func TestARunGoesOnPastTheOldFortyRoundsInOneTurn(t *testing.T) {
+func TestARunGoesOnPastFortyRoundsInOneTurn(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("big change")
-	f.script.then(reading(agent.DefaultBudgetMaxModelRounds + 10)...)
+	f.script.then(reading(50)...)
 	f.script.then(edit(filepath.Join(f.worktree(id), "big.txt"), "big\n", done("Finished.")), say("Done."))
 	f.start(id)
 	got := f.next(id, 0)

@@ -68,8 +68,8 @@ func (m Mode) CapabilitySubset(profile string) []string {
 }
 
 // TurnBudget returns the runaway-protection policy for a mode. Interactive and
-// unknown modes remain unbounded; an autonomous run (a ticket's implementer or
-// planner) has one ceiling for the whole run and stops when it makes no progress.
+// unknown modes remain unbounded; an autonomous run's turn (a ticket's implementer
+// or planner) has a large ceiling and stops when it makes no progress.
 func (m Mode) TurnBudget() agent.TurnBudget {
 	if m != ModeAutonomous {
 		return agent.TurnBudget{}

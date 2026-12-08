@@ -82,7 +82,7 @@ type Events struct {
 	OnToolEnd   func(id, name, result string, err error)
 	OnNotice    func(text string)
 	// OnBudgetExhausted fires when the turn is stopped by a runaway-protection
-	// budget (model rounds, tool calls, wall clock). The turn still returns a
+	// budget (model rounds, tool calls, repeats, no progress, wall clock). The turn still returns a
 	// normal answer (a wrap-up when possible).
 	OnBudgetExhausted func(reason string)
 	// OnUsage reports the estimated tokens currently held in context.
@@ -574,17 +574,20 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		results := a.runToolCalls(ctx, assistant.ToolCalls, calls, ev)
 		idleRounds++
 		for i, tc := range assistant.ToolCalls {
-			// Progress is an edit not made before, or a command output not seen before.
-			progress := tc.Function.Name + "\x00" + tc.Function.Arguments
-			if tc.Function.Name == "bash" {
-				progress = "bash\x00" + results[i]
-			}
-			if key := sha256.Sum256([]byte(progress)); (deterministicEditTools[tc.Function.Name] ||
-				tc.Function.Name == "bash") && !seen[key] {
-				seen[key] = true
-				idleRounds = 0
-				if deterministicEditTools[tc.Function.Name] {
-					clear(repeatedTools)
+			// Progress is a working edit not made before, or a command output not seen before; the
+			// digits are dropped so that timings in a test's output do not make every run new.
+			name := tc.Function.Name
+			if edit := deterministicEditTools[name]; edit && !strings.HasPrefix(results[i], "error: ") ||
+				name == "bash" {
+				key := sha256.Sum256([]byte(name + "\x00" + tc.Function.Arguments))
+				if !edit {
+					key = sha256.Sum256([]byte(digits.ReplaceAllString(results[i], "")))
+				}
+				if !seen[key] {
+					seen[key], idleRounds = true, 0
+					if edit {
+						clear(repeatedTools)
+					}
 				}
 			}
 			if warn[i] {
@@ -737,10 +740,10 @@ func (a *Agent) budgetExhausted(ev Events, reason string, rounds, calls int) str
 // budgetStop ends a turn that hit a runaway-protection limit by asking the model for a short
 // wrap-up - what it accomplished and the concrete next steps - so the stop is a usable checkpoint
 // the work can resume from, not a bare "budget exhausted" line. Tools are disabled for this call so
-// it cannot loop further. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no time left, or a
-// provider error); the wrap-up prompt is dropped in that case so history is not left with an
-// unanswered instruction. Only safe to call at a clean turn boundary (no pending tool_use awaiting
-// its result). A turn cancelled during the wrap-up ends as cancelled.
+// it cannot loop further. Falls back to stopStatus if the wrap-up call fails or is empty (e.g. no
+// time left, or a provider error); the wrap-up prompt is dropped in that case so history is not
+// left with an unanswered instruction. Only safe to call at a clean turn boundary (no pending
+// tool_use awaiting its result). A turn cancelled during the wrap-up ends as cancelled.
 func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds, calls int) (string, error) {
 	notice(ev, "budget reached: "+reason+"; wrapping up this turn.")
 	if ev.OnBudgetExhausted != nil {
