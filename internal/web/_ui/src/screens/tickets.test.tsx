@@ -406,20 +406,100 @@ test("a parent's dependencies show on its page and hold its subtickets back", as
   expect(await screen.findByText('⧗ waits for TCK-4, TCK-6')).toBeInTheDocument()
 })
 
-test('the new ticket dialog does not offer done tickets to wait for', async () => {
-  await openTickets(PLAN)
-  await userEvent.click(screen.getByRole('button', { name: 'New ticket' }))
-  const waits = screen.getByLabelText('Waits for')
-  const values = Array.from(waits.querySelectorAll('option'), (o) => o.value)
-  expect(values).not.toContain('TCK-2')
-  expect(values).toContain('TCK-4')
+test('the new ticket dialog does not offer done or closed tickets to wait for', async () => {
+  const user = userEvent.setup()
+  await openTickets([
+    ...PLAN,
+    ticket('TCK-9', { title: 'Retired', status: 'closed' }),
+  ])
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  const waits = screen.getByRole('combobox', { name: 'Waits for' })
+  await user.click(waits)
+  const list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  const options = () => within(list).getAllByRole('option').map((o) => o.textContent)
+  // TCK-2 is done and TCK-9 is closed, so neither is offered; TCK-4 is.
+  expect(options().join(' ')).not.toContain('TCK-2')
+  expect(options().join(' ')).not.toContain('TCK-9')
+  expect(options().join(' ')).toContain('TCK-4')
 })
 
 test('a new subticket cannot wait for its own parent', async () => {
+  const user = userEvent.setup()
   await openTask('TCK-4', PLAN)
-  await userEvent.click(screen.getByRole('button', { name: 'Add subticket' }))
-  const waits = screen.getByLabelText('Waits for')
-  expect(Array.from(waits.querySelectorAll('option'), (o) => o.value)).not.toContain('TCK-4')
+  await user.click(screen.getByRole('button', { name: 'Add subticket' }))
+  const waits = screen.getByRole('combobox', { name: 'Waits for' })
+  await user.click(waits)
+  const list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  expect(within(list).getAllByRole('option').map((o) => o.textContent).join(' ')).not.toContain('TCK-4')
+})
+
+// The picker searches every ticket of the project, not the rows the table
+// happens to show: the ready filter hides TCK-4, yet it is findable by its id
+// digits, and TCK-3 by a title fragment in another case.
+test('the waits-for picker searches ids and titles beyond the table filter and sends the exact selection', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN, {
+    'POST /api/projects/PRJ-1/tickets': () =>
+      new Response(JSON.stringify(ticket('TCK-5', { title: 'New one' })), { status: 201 }),
+  })
+  // The ready filter leaves only TCK-3 on the table; the picker ignores it.
+  await user.click(screen.getByRole('radio', { name: 'Ready' }))
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'New one')
+
+  const waits = screen.getByRole('combobox', { name: 'Waits for' })
+  await user.click(waits)
+  // "4" finds TCK-4 by id digits although the ready filter hides it.
+  await user.type(waits, '4')
+  let list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  expect(within(list).getByRole('option', { name: /TCK-4/ })).toBeInTheDocument()
+  // "endpoint" finds TCK-3 by a title fragment in another case; the query is
+  // cleared after each pick, so this is a fresh search.
+  await user.clear(waits)
+  await user.type(waits, 'endpoint')
+  list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  expect(within(list).getByRole('option', { name: /TCK-3/ })).toBeInTheDocument()
+
+  await user.click(within(list).getByRole('option', { name: /TCK-3/ }))
+  // The chosen ticket leaves the suggestions, so no duplicate can be picked.
+  list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  expect(within(list).queryByRole('option', { name: /TCK-3/ })).not.toBeInTheDocument()
+  await user.type(waits, '4')
+  list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  await user.click(within(list).getByRole('option', { name: /TCK-4/ }))
+
+  const chosen = screen.getByRole('list', { name: 'Waiting for' })
+  expect(within(chosen).getAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label'))).toEqual([
+    'Remove TCK-3',
+    'Remove TCK-4',
+  ])
+  await user.click(within(chosen).getByRole('button', { name: 'Remove TCK-4' }))
+  expect(within(screen.getByRole('list', { name: 'Waiting for' })).queryByText('TCK-4')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Create ticket' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  const post = h.sent.filter((s) => s.method === 'POST').pop()
+  expect(JSON.parse(post!.body)).toMatchObject({ title: 'New one', dependsOn: ['TCK-3'] })
+})
+
+test('the waits-for picker works from the keyboard without closing or submitting the dialog', async () => {
+  const user = userEvent.setup()
+  const h = await openTickets(PLAN)
+  await user.click(screen.getByRole('button', { name: 'New ticket' }))
+  await user.type(screen.getByLabelText('Title'), 'Keyboard')
+  const waits = screen.getByRole('combobox', { name: 'Waits for' })
+  await user.click(waits)
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('listbox', { name: 'Matching tickets' })).not.toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  await user.keyboard('{ArrowDown}')
+  const list = await screen.findByRole('listbox', { name: 'Matching tickets' })
+  const second = within(list).getAllByRole('option')[1]!
+  await user.keyboard('{ArrowDown}{Enter}')
+  const chosen = second.textContent.match(/TCK-\d+/)?.[0] ?? ''
+  expect(within(screen.getByRole('list', { name: 'Waiting for' })).getByText(chosen)).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(h.sent.filter((s) => s.method === 'POST' && s.path.endsWith('/tickets'))).toHaveLength(0)
 })
 
 test('the palette opens a ticket found by its title', async () => {
