@@ -68,8 +68,9 @@ func sniffMIME(name string, data []byte) string {
 }
 
 // AddAttachment stores files on a ticket and returns their metadata. The bytes land first
-// and the ticket second, so a refused or failed create leaves no ticket behind and any
-// bytes already written are removed - a refused request never keeps its files.
+// and the metadata second, so a failed write leaves no ticket pointing at a file that is
+// not there, and any bytes already written are removed - a refused request never keeps its
+// files.
 func (t *Tickets) AddAttachment(project, id string, files []NewAttachment) ([]Attachment, error) {
 	if len(files) == 0 {
 		return nil, refuse("a ticket needs at least one file")

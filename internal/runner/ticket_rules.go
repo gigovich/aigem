@@ -57,6 +57,10 @@ type Ticket struct {
 	// MergePending marks a blocked ticket whose branch is committed and checked and only waits
 	// for the merge into main.
 	MergePending bool `json:"mergePending,omitempty"`
+	// AutoPlan and AutoApprove are the ticket's automation settings. A record saved before
+	// they existed reads back with both off; a subticket always keeps both off.
+	AutoPlan    bool `json:"autoPlan"`
+	AutoApprove bool `json:"autoApprove"`
 }
 
 // TicketTable is one project's saved tickets. Next survives a delete, so an id never comes back.

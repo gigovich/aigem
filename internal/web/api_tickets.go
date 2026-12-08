@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -33,7 +35,9 @@ type TicketsBackend interface {
 	// AddAttachment stores files on a ticket the project already holds and
 	// returns their metadata. A refusal is a *Refusal; ErrNoTicket for an
 	// unknown ticket. The bytes land only after the ticket exists, so a
-	// refused create never keeps its files.
+	// refused create never keeps its files. The multipart create takes the
+	// ticket back with DeleteTicket when this fails, so a ticket whose files
+	// never landed never reaches the queue.
 	AddAttachment(ctx context.Context, project, id string, files []NewAttachment) ([]TicketAttachment, error)
 }
 
@@ -63,6 +67,10 @@ type Ticket struct {
 	// Attachments lists the ticket's files by metadata only; the bytes are
 	// fetched from the attachments route, never carried in this document.
 	Attachments []TicketAttachment `json:"attachments"`
+	// AutoPlan and AutoApprove are the ticket's automation settings; a
+	// subticket always carries both off.
+	AutoPlan    bool `json:"autoPlan"`
+	AutoApprove bool `json:"autoApprove"`
 }
 
 // TicketAttachment is the metadata of one of a ticket's files. MediaType is
@@ -91,6 +99,11 @@ type NewTicket struct {
 	Body      string   `json:"body,omitempty"`
 	Parent    string   `json:"parent,omitempty"`
 	DependsOn []string `json:"dependsOn,omitempty"`
+	// AutoPlan and AutoApprove are the ticket's automation settings; absent
+	// fields leave both off. A subticket saves with both off, and auto-approve
+	// without auto-plan is refused.
+	AutoPlan    bool `json:"autoPlan,omitempty"`
+	AutoApprove bool `json:"autoApprove,omitempty"`
 }
 
 // Worktree is one aigem/<ticket> branch in a project's repository; state is running, kept or
@@ -107,6 +120,9 @@ type Worktree struct {
 type TicketPatch struct {
 	Status    *string   `json:"status,omitempty"`
 	DependsOn *[]string `json:"dependsOn,omitempty"`
+	// AutoApprove changes the auto-approve mark; absent leaves it as it is.
+	// Turning it on needs the ticket to auto-plan.
+	AutoApprove *bool `json:"autoApprove,omitempty"`
 }
 
 // Attachment is one file a ticket holds: its metadata plus the bytes, read by
@@ -259,9 +275,23 @@ func (s *Server) createTicketMultipart(w http.ResponseWriter, r *http.Request, b
 		writeRunError(w, "creating a ticket", err)
 		return
 	}
+	// The files are stored before the response goes out, so the ticket a
+	// page or the dispatcher reads back already carries them. When the write
+	// fails the ticket is taken back, so a ticket whose files never landed
+	// does not stay in the queue. The take-back is best effort: a ticket a
+	// dispatcher already started cannot be deleted, and then the answer says
+	// so rather than pretending the request left nothing behind.
 	if len(files) > 0 {
 		atts, err := b.AddAttachment(r.Context(), r.PathValue("id"), t.ID, files)
 		if err != nil {
+			if derr := b.DeleteTicket(r.Context(), r.PathValue("id"), t.ID); derr != nil {
+				slog.Error("a ticket whose files failed to store could not be removed",
+					"project", r.PathValue("id"), "ticket", t.ID, "fileErr", err, "deleteErr", derr)
+				http.Error(w, fmt.Sprintf(
+					"the files could not be stored (%v) and the ticket %s stayed and can be deleted by hand",
+					err, t.ID), http.StatusInternalServerError)
+				return
+			}
 			writeRunError(w, "storing the files of a ticket", err)
 			return
 		}

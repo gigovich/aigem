@@ -22,6 +22,9 @@ type NewTicket struct {
 	Repo, Title, Body, Parent string
 	DependsOn                 []string
 	By                        string
+	// AutoPlan and AutoApprove are the ticket's automation settings. A subticket always
+	// saves with both off, and a ticket without AutoPlan never keeps AutoApprove.
+	AutoPlan, AutoApprove bool
 }
 
 type TicketPatch struct {
@@ -29,6 +32,9 @@ type TicketPatch struct {
 	DependsOn *[]string
 	// Body is for a planner run fixing a draft of its own plan; a person's body never changes.
 	Body *string
+	// AutoApprove changes the auto-approve mark; nil leaves it as it is. Turning it on
+	// needs the ticket to auto-plan.
+	AutoApprove *bool
 }
 
 type Tickets struct {
@@ -134,9 +140,19 @@ func (t *Tickets) create(project string, n NewTicket, run string) (TicketView, e
 		}
 		now := t.now()
 		tab.Next++
+		// A subticket never automates, and auto-approve without auto-plan has nothing to
+		// approve, so both are normalized here rather than trusted from the caller.
+		autoPlan, autoApprove := n.AutoPlan, n.AutoApprove
+		if n.Parent != "" {
+			autoPlan, autoApprove = false, false
+		}
+		if !autoPlan {
+			autoApprove = false
+		}
 		tk := Ticket{
 			ID: ticketIDPrefix + strconv.Itoa(tab.Next), Repo: n.Repo, Title: title, Body: n.Body,
 			Status: TicketOpen, Parent: n.Parent, By: n.By, Created: now, Updated: now,
+			AutoPlan: autoPlan, AutoApprove: autoApprove,
 		}
 		tab.Tickets = append(tab.Tickets, tk)
 		deps, err := checkDeps(tab.Tickets, tk, n.DependsOn)
@@ -188,6 +204,13 @@ func (t *Tickets) update(project, id string, p TicketPatch, run string) (TicketV
 			}
 			changed = changed || *p.Body != tk.Body
 			tk.Body = *p.Body
+		}
+		if p.AutoApprove != nil && *p.AutoApprove != tk.AutoApprove {
+			if *p.AutoApprove && !tk.AutoPlan {
+				return nil, refuse("%s does not auto-plan; auto-approve needs auto-plan", id)
+			}
+			tk.AutoApprove = *p.AutoApprove
+			changed = true
 		}
 		if p.Status != nil && *p.Status != tk.Status {
 			switch {

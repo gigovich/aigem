@@ -95,6 +95,61 @@ func TestTicketChangesAreAnnouncedAndRecorded(t *testing.T) {
 	}
 }
 
+func TestAutomationSettingsRideTheAdapter(t *testing.T) {
+	b, project, _ := ticketsBackend(t)
+	ctx := context.Background()
+	// The create passes both settings through, and the list and the card carry them.
+	auto, err := b.CreateTicket(ctx, project, web.NewTicket{Title: "auto", AutoPlan: true, AutoApprove: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !auto.AutoPlan || !auto.AutoApprove {
+		t.Errorf("created = %+v, want both automation settings on", auto)
+	}
+	list, _ := b.Tickets(ctx, project)
+	if len(list) != 1 || !list[0].AutoPlan || !list[0].AutoApprove {
+		t.Errorf("list = %+v, want the settings on", list)
+	}
+	got, err := b.Ticket(ctx, project, auto.ID)
+	if err != nil || !got.AutoPlan || !got.AutoApprove {
+		t.Fatalf("card = %+v, %v", got, err)
+	}
+	// Absent fields leave both off.
+	plain, _ := b.CreateTicket(ctx, project, web.NewTicket{Title: "plain"})
+	if plain.AutoPlan || plain.AutoApprove {
+		t.Errorf("plain = %+v, want both off", plain)
+	}
+	// A subticket always saves with both off, whatever the request asked for.
+	kid, _ := b.CreateTicket(ctx, project, web.NewTicket{Title: "kid", Parent: auto.ID,
+		AutoPlan: true, AutoApprove: true})
+	if kid.AutoPlan || kid.AutoApprove {
+		t.Errorf("subticket = %+v, want both off", kid)
+	}
+	// The patch turns the mark on and off, and a refusal is a conflict.
+	on := true
+	v, err := b.UpdateTicket(ctx, project, plain.ID, web.TicketPatch{AutoApprove: &on})
+	if !errors.Is(err, web.ErrConflict) || !strings.Contains(err.Error(), "auto-approve needs auto-plan") {
+		t.Errorf("approve without plan = %v, want a conflict", err)
+	}
+	if v.ID != "" {
+		t.Errorf("a refused patch answered %+v, want nothing", v)
+	}
+	v, err = b.UpdateTicket(ctx, project, auto.ID, web.TicketPatch{AutoApprove: &on})
+	if err != nil || !v.AutoApprove {
+		t.Fatalf("approve on = %+v, %v", v, err)
+	}
+	off := false
+	v, err = b.UpdateTicket(ctx, project, auto.ID, web.TicketPatch{AutoApprove: &off})
+	if err != nil || v.AutoApprove {
+		t.Fatalf("approve off = %+v, %v", v, err)
+	}
+	// An empty patch changes nothing.
+	v, err = b.UpdateTicket(ctx, project, auto.ID, web.TicketPatch{})
+	if err != nil || !v.AutoPlan || v.AutoApprove {
+		t.Errorf("empty patch = %+v, %v", v, err)
+	}
+}
+
 func containsAll(have []string, want ...string) bool {
 	for _, w := range want {
 		found := false
