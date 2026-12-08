@@ -723,7 +723,7 @@ func ticketText(tk Ticket, files []runFile) string {
 	if len(files) > 0 {
 		b.WriteString("## Attachments\n\nA file not shown to you cannot be opened from here.\n\n")
 		for _, f := range files {
-			fmt.Fprintf(&b, "- %s (%s, %d bytes", f.Name, f.MIME, f.Size)
+			fmt.Fprintf(&b, "- %s (%s, %d bytes", strings.Join(strings.Fields(f.Name), " "), f.MIME, f.Size)
 			if f.ticket != tk.ID {
 				fmt.Fprintf(&b, ", from parent %s", f.ticket)
 			}
@@ -739,7 +739,8 @@ func ticketText(tk Ticket, files []runFile) string {
 }
 
 // A run's first message shows at most maxRunImages images of at most maxRunImageBytes each, so a
-// ticket with many screenshots cannot fill the model's context.
+// ticket with many screenshots cannot fill the model's context. The images stay in the history,
+// and go with every request of the run, until compaction summarizes that message.
 const (
 	maxRunImages     = 4
 	maxRunImageBytes = 2 << 20
@@ -773,7 +774,8 @@ func (t *TicketRuns) attached(project string, tk Ticket, model string) ([]runFil
 	var images []llm.Image
 	for i := range files {
 		f := &files[i]
-		if len(images) == maxRunImages || f.Size > maxRunImageBytes || (f.MIME != "image/png" && f.MIME != "image/jpeg") {
+		image := f.MIME == "image/png" || f.MIME == "image/jpeg"
+		if !image || f.Size > maxRunImageBytes || len(images) == maxRunImages {
 			continue
 		}
 		data, err := t.tickets.ReadAttachment(project, f.ticket, f.ID)

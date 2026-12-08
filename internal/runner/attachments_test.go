@@ -270,16 +270,27 @@ func TestARunListsItsTicketsAndParentsFilesAndSeesTheirImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	add(kid.ID, NewAttachment{Name: "gone\n- fake.png", Data: png(5)})
+	gone, err := ts.Get("PRJ-1", kid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := gone.Attachments[len(gone.Attachments)-1]
+	if err := os.Remove(attachmentPath(ts.projectDir("PRJ-1"), lost.ID)); err != nil {
+		t.Fatal(err)
+	}
+	tk.Attachments = append([]Attachment{lost}, tk.Attachments...)
 
 	files, images := tr.attached("PRJ-1", tk.Ticket, "mx/eyes")
-	if len(files) != 7 || len(images) != maxRunImages {
-		t.Fatalf("files = %d, images = %d; want 7 files and %d images", len(files), len(images), maxRunImages)
+	if len(files) != 8 || len(images) != maxRunImages {
+		t.Fatalf("files = %d, images = %d; want 8 files and %d images", len(files), len(images), maxRunImages)
 	}
 	if images[0].MediaType != "image/png" || images[0].Data != base64.StdEncoding.EncodeToString(png(8)) {
 		t.Errorf("first image = %+v, want shot.png", images[0])
 	}
 	text := ticketText(tk.Ticket, files)
 	for _, want := range []string{
+		"- gone - fake.png (image/png, 13 bytes): not shown to you\n",
 		"- shot.png (image/png, 16 bytes): shown to you as an image in this message\n",
 		"- notes.txt (text/plain; charset=utf-8, 2 bytes): not shown to you\n",
 		"- huge.png (image/png, 2097160 bytes): not shown to you\n",
@@ -292,7 +303,7 @@ func TestARunListsItsTicketsAndParentsFilesAndSeesTheirImages(t *testing.T) {
 	}
 
 	files, images = tr.attached("PRJ-1", tk.Ticket, "mx/blind")
-	if len(files) != 7 || images != nil || strings.Contains(ticketText(tk.Ticket, files), "shown to you as") {
+	if len(files) != 8 || images != nil || strings.Contains(ticketText(tk.Ticket, files), "shown to you as") {
 		t.Errorf("a model without vision got %d images or a shown file", len(images))
 	}
 	if !strings.Contains(ticketText(Ticket{ID: "TCK-9"}, nil), "TCK-9") ||

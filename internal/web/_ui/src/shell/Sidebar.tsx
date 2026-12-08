@@ -1,7 +1,7 @@
 import { navigate } from '@/lib/route'
 import type { Route, Screen } from '@/lib/route'
 import type { Feature } from '@/lib/wire'
-import { inProject, selectProject, setNav, signOut, useApp } from '@/state/app'
+import { currentProject, inProject, selectProject, setNav, signOut, useApp } from '@/state/app'
 import { needingYou } from '@/state/tickets'
 import type { AppState } from '@/state/app'
 
@@ -42,7 +42,7 @@ function countsOf(s: AppState): Partial<Record<Screen, number>> {
 }
 
 export function Sidebar({ route, onNewProject }: Props) {
-  const { features, counts, phone, projects, project } = useApp((s) => ({
+  const { features, counts, phone, projects, project, current } = useApp((s) => ({
     features: s.meta?.features ?? {},
     phone: s.phone,
     // Partial on purpose: three of the rows have nothing to count, and a full
@@ -50,10 +50,10 @@ export function Sidebar({ route, onNewProject }: Props) {
     counts: countsOf(s),
     projects: s.projects,
     project: s.project,
+    current: currentProject(s),
   }))
 
   const hasProjects = features.projects === true
-  const current = projects.find((p) => p.id === project)
 
   const row = (item: Item) => {
     if (item.feature && features[item.feature] !== true) return null
@@ -106,8 +106,8 @@ export function Sidebar({ route, onNewProject }: Props) {
                 selectProject(e.target.value)
                 setNav(false)
               }}
-              className="h-6.5 min-w-0 flex-1 rounded-[0.3125rem] border border-line bg-bg px-1.5 text-[0.8125rem]
-                text-fg outline-none focus:border-primary"
+              className={`h-6.5 min-w-0 flex-1 rounded-[0.3125rem] border border-line bg-bg px-1.5 text-[0.8125rem]
+                outline-none focus:border-primary ${current?.loadError ? 'text-attention' : 'text-fg'}`}
             >
               {!current && <option value="">No project</option>}
               {projects.map((p) => (

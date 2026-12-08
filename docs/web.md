@@ -416,7 +416,7 @@ worktrees, stay where they are.
 
 The sidebar picks the project with a select above the Tickets row; `+` beside it adds a
 project. The gear beside the select opens `/settings/{id}` of the selected project, one page
-per project, and so does the "Project settings" entry in the command palette for the selected project. It renames the
+per project, and so does the "Project settings" entry in the command palette. It renames the
 project, sets its ticket dispatch controls, and removes it.
 
 The Trust section shows every hook and MCP server definition in full, so a person approves
@@ -541,11 +541,11 @@ and "Run" for a fresh run), "Retry merge" for a blocked merge, else "Mark ready"
 "Plan" on a top-level `open` ticket without subtickets moves it to `planning` and opens a
 planner run: an autonomous run with the `read-only` capability profile (read, list and search
 tools; no writes, no shell) rooted at the ticket's repository main checkout. Its first message
-is the ticket, the discussion, the project's repositories and the rule: split the ticket into
-subtickets that each fit one autonomous run, link them with dependencies, and call `plan_done`
-with a short summary. Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`,
-`delete_subticket`, `set_dependencies` and `plan_done`; they act only while the ticket is
-`planning` under that run, and write only its subtickets.
+is the ticket, the discussion, its attachments, the project's repositories and the rule: split
+the ticket into subtickets that each fit one autonomous run, link them with dependencies, and
+call `plan_done` with a short summary. Its ticket tools are `list_tickets`, `get_ticket`,
+`create_subticket`, `delete_subticket`, `set_dependencies` and `plan_done`; they act only while
+the ticket is `planning` under that run, and write only its subtickets.
 
 The plan is a draft of ordinary `open` subtickets (`by: run RUN-n`). While the parent is
 `planning` or `review` its status is not derived from them, a draft has no status moves, and

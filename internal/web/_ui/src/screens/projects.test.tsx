@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { HookDef, MCPTrust, Project } from '@/lib/wire'
 import { navigate } from '@/lib/route'
+import { store } from '@/state/app'
 import { HOME_PROJECT, META, mountApp, RUN } from '@/test/harness'
 
 afterEach(() => {
@@ -614,4 +615,14 @@ test('with one project the select holds it and offers its settings', async () =>
   expect(box).toHaveValue('PRJ-1')
   expect(within(box).getAllByRole('option')).toHaveLength(1)
   expect(screen.getByRole('button', { name: 'Settings for work' })).toBeInTheDocument()
+})
+
+test('with no project chosen the select says so and offers no settings', async () => {
+  await mountApp({ projects: PROJECTS })
+  const box = await picker()
+  act(() => store.set((s) => ({ ...s, project: '' })))
+  expect(box).toHaveValue('')
+  expect(within(box).getByRole('option', { name: 'No project' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Settings for/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'New project' })).toBeInTheDocument()
 })

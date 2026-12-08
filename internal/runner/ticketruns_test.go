@@ -68,7 +68,8 @@ func newFixture(t *testing.T, repo string) *fixture {
 	t.Cleanup(f.runs.Close)
 	f.tr = NewTicketRuns(TicketRunsConfig{
 		Runs: f.runs, Tickets: f.tickets, Projects: projects,
-		Model: func(role string) string { return f.roleModels[role] },
+		Model:  func(role string) string { return f.roleModels[role] },
+		Vision: func(string) bool { return true },
 		Finished: func(_ string, v TicketView, reason string) {
 			f.mu.Lock()
 			f.told = append(f.told, v.Status+": "+reason)
@@ -1000,4 +1001,27 @@ func TestTicketRunsOpenTheirRoleModel(t *testing.T) {
 	if want := []string{"", "x/plan", "x/impl"}; !slices.Equal(f.asked, want) {
 		t.Fatalf("runs asked for %q, want %q", f.asked, want)
 	}
+}
+
+func TestATicketRunIsShownItsImages(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("look")
+	png := []byte("\x89PNG\r\n\x1a\nxx")
+	if _, err := f.tickets.AddAttachment(f.project, id, []NewAttachment{{Name: "shot.png", Data: png}}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.start(id)
+	evs, err := f.runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if ev.Kind == uisession.KindUserMessage {
+			if ev.Images != 1 || !strings.Contains(ev.Text, "- shot.png (image/png, 10 bytes): shown to you") {
+				t.Errorf("first message has %d images:\n%s", ev.Images, ev.Text)
+			}
+			return
+		}
+	}
+	t.Fatal("the run was sent no message")
 }
