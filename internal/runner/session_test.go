@@ -667,9 +667,8 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 		System:  "SYSTEM",
 		// Sized so the last turn opens above the summary point (75% of this
 		// small window) but below the hard trim (85%), so only the policy can
-		// produce a notice. KeepTurns
-		// is 1 because summarization refuses to touch a conversation shorter
-		// than the verbatim tail it is told to keep.
+		// produce a notice. KeepTurns is 1 because summarization refuses to
+		// touch a conversation shorter than the verbatim tail it is told to keep.
 		Compact: agent.CompactConfig{
 			Auto: true, CtxSize: 4000, Summarize: true, EvictAtPct: 5, KeepTurns: 1, KeepTools: 1,
 		},

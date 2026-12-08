@@ -597,18 +597,14 @@ func (a *Agent) truncateLargest(ctx context.Context, budget int) bool {
 func (a *Agent) halveLargest() bool {
 	const marker = "\n... [truncated to fit context]"
 	goal := firstUserIndex(a.messages)
-	largest := func(skip int) (int, int) {
-		idx, size := -1, 0
-		for i := 1; i < len(a.messages); i++ {
-			if n := len(a.messages[i].Content); n > size && i != skip {
-				idx, size = i, n
-			}
+	idx, size := -1, 0
+	for i := 1; i < len(a.messages); i++ {
+		if n := len(a.messages[i].Content); n > size && i != goal {
+			idx, size = i, n
 		}
-		return idx, size
 	}
-	idx, size := largest(goal)
-	if size < 256 {
-		idx, size = largest(-1)
+	if size < 256 && goal > 0 {
+		idx, size = goal, len(a.messages[goal].Content)
 	}
 	if idx < 0 || size < 256 {
 		return false

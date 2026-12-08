@@ -137,7 +137,7 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 var gutterRe = regexp.MustCompile(`(?m)^ *(\d+)\| `)
 
 // ShownLines returns the first and last line a read_file result shows, from its own gutter, so a
-// read cut by the size cap or by a trim covers only what it really showed. A result that does not
+// read cut by the size cap covers only what it really showed. A result that does not
 // start with a gutter (an error, a note, an elided result) shows none. Only consecutive numbers
 // count, so numbered text a hook adds after the output cannot stretch or shrink the range.
 func ShownLines(s string) (first, last int, ok bool) {
@@ -504,16 +504,11 @@ func cutMiddle(s string) string {
 			dropped++
 		}
 	}
-	cut := len(s) - len(head) - len(tail)
-	if fails.Len() == 0 {
-		return fmt.Sprintf("%s\n... [%d bytes cut from the middle, none of them a failure line]\n%s", head, cut, tail)
+	if fails.Len() > 0 && !strings.HasSuffix(fails.String(), "\n") {
+		fails.WriteByte('\n')
 	}
-	more := ""
-	if dropped > 0 {
-		more = fmt.Sprintf(", %d more not shown", dropped)
-	}
-	return fmt.Sprintf("%s\n... [%d bytes cut from the middle; the failure lines among them follow%s]\n%s"+
-		"... [end of the cut]\n%s", head, cut, more, fails.String(), tail)
+	return fmt.Sprintf("%s\n... [%d bytes cut from the middle; its failure lines follow, %d more not shown]\n%s"+
+		"... [end of the cut]\n%s", head, len(s)-len(head)-len(tail), dropped, fails.String(), tail)
 }
 
 // ---- grep ----
