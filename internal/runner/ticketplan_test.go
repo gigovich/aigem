@@ -51,8 +51,8 @@ func TestAPlannerRunSplitsTheTicketAndHandsItToAPerson(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.openTicket("big goal")
 	f.script.then(
-		call("create_subticket", `{"title":"Schema"}`),
-		call("create_subticket", `{"title":"Handler","dependsOn":["TCK-2"]}`),
+		call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("create_subticket", `{"title":"Handler","dependsOn":["TCK-2"],`+sections+`}`),
 		call("write_file", `{"path":"x.txt","content":"x"}`),
 		call("plan_done", `{"summary":"Two steps."}`),
 		say("Planned."),
@@ -194,7 +194,7 @@ func TestThePlannerPromptCarriesTheTicketRepositoriesDraftAndRule(t *testing.T) 
 // waits for review.
 func (f *fixture) planned(id string) RunView {
 	f.t.Helper()
-	f.script.then(call("create_subticket", `{"title":"Schema"}`), call("plan_done", `{"summary":"One step."}`),
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`), call("plan_done", `{"summary":"One step."}`),
 		say("ok"))
 	v := f.plan(id)
 	f.next(id, 0)
@@ -274,7 +274,7 @@ func TestReviseOpensANewPlannerWithTheDraftAndTheFeedback(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.openTicket("goal")
 	f.planned(id)
-	f.script.then(call("create_subticket", `{"title":"Handler","dependsOn":["TCK-2"]}`),
+	f.script.then(call("create_subticket", `{"title":"Handler","dependsOn":["TCK-2"],`+sections+`}`),
 		call("plan_done", `{"summary":"Two steps."}`), say("ok"))
 	if _, err := f.tr.Revise(context.Background(), f.project, id, "Add the handler."); err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestReviseOpensANewPlannerWithTheDraftAndTheFeedback(t *testing.T) {
 func TestStopDeleteAndRestartLeaveThePlanInReview(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	stopped := f.openTicket("stopped")
-	f.script.then(call("create_subticket", `{"title":"Schema"}`), hold())
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`), hold())
 	v := f.plan(stopped)
 	waitUntil(t, func() bool {
 		_, err := f.tickets.Get(f.project, "TCK-2")
@@ -341,5 +341,13 @@ func TestStopDeleteAndRestartLeaveThePlanInReview(t *testing.T) {
 	if got.Status != TicketReview || lastComment(got) != "the daemon restarted" || got.Progress == nil ||
 		got.Progress.Total != 1 {
 		t.Fatalf("restarted = %s %q %+v", got.Status, lastComment(got), got.Progress)
+	}
+}
+
+func TestThePlanRuleAsksForEverySectionTheToolChecks(t *testing.T) {
+	for _, s := range subticketSections {
+		if !strings.Contains(planRule, "`## "+s+"`") {
+			t.Errorf("planRule does not ask for ## %s", s)
+		}
 	}
 }

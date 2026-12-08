@@ -19,14 +19,15 @@ func (*ticketDone) Name() string       { return "ticket_done" }
 func (*ticketDone) NeedsConfirm() bool { return false }
 
 func (*ticketDone) Description() string {
-	return "Call this once the ticket's work is complete, with a short summary of what changed. " +
+	return "Call this once the ticket's work is complete, with a short Markdown summary of what changed. " +
 		"When your turn ends the daemon commits the worktree, runs the repository's check and " +
 		"merges into main. Do not call it when you are stuck or need a decision."
 }
 
 func (*ticketDone) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string",` +
-		`"description":"What was done, in a few sentences."}},"required":["summary"]}`)
+		`"description":"Markdown bullets: what changed, with files in backticks, and how it was verified."}},` +
+		`"required":["summary"]}`)
 }
 
 func (d *ticketDone) Run(_ context.Context, args json.RawMessage) (string, error) {

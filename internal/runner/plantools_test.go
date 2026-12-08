@@ -40,6 +40,9 @@ func runTool(t *testing.T, ts []tools.Tool, name, args string) (string, error) {
 	return "", nil
 }
 
+// sections is a subticket body field with every heading the plan rules ask for.
+const sections = `"body":"## Context\n## Current code\n## Change\n## Interfaces\n## Done when\n## Out of scope"`
+
 func TestThePlannerToolsWriteSubticketsOfItsTicketOnly(t *testing.T) {
 	f := newFixture(t, t.TempDir())
 	api := filepath.Join(f.repo, "api")
@@ -53,13 +56,16 @@ func TestThePlannerToolsWriteSubticketsOfItsTicketOnly(t *testing.T) {
 	}
 	ts := f.tr.planTools(tr)
 
-	out, err := runTool(t, ts, "create_subticket", `{"repo":"api","title":"Schema","body":"Add the table."}`)
+	_, err := runTool(t, ts, "create_subticket", `{"title":"Thin","body":"## Context\nAdd the table."}`)
+	refusal(t, err, "the body lacks ## Current code, ## Change, ## Interfaces, ## Done when, ## Out of scope")
+	body := `"body":"## Context\nAdd the table.\n## Current code\n## Change\n## Interfaces\n## Done when\n## Out of scope"`
+	out, err := runTool(t, ts, "create_subticket", `{"repo":"api","title":"Schema",`+body+`}`)
 	if err != nil || out != "Created TCK-3." {
 		t.Fatalf("create = %q, %v", out, err)
 	}
-	_, err = runTool(t, ts, "create_subticket", `{"repo":"web","title":"UI"}`)
+	_, err = runTool(t, ts, "create_subticket", `{"repo":"web","title":"UI",`+sections+`}`)
 	refusal(t, err, `"web" is not a repository of this project`)
-	if _, err := runTool(t, ts, "create_subticket", `{"title":"Handler","dependsOn":["TCK-3"]}`); err != nil {
+	if _, err := runTool(t, ts, "create_subticket", `{"title":"Handler","dependsOn":["TCK-3"],`+sections+`}`); err != nil {
 		t.Fatal(err)
 	}
 	kid, _ := f.tickets.Get(f.project, "TCK-4")
@@ -111,7 +117,7 @@ func TestThePlannerToolsActOnlyWhileTheirRunPlans(t *testing.T) {
 	f := newFixture(t, t.TempDir())
 	id, tr := f.planning("goal")
 	stale := &ticketRun{project: f.project, ticket: id, run: "RUN-0", plan: true}
-	for _, c := range [][2]string{{"create_subticket", `{"title":"x"}`}, {"list_tickets", `{}`}} {
+	for _, c := range [][2]string{{"create_subticket", `{"title":"x",` + sections + `}`}, {"list_tickets", `{}`}} {
 		_, err := runTool(t, f.tr.planTools(stale), c[0], c[1])
 		refusal(t, err, "RUN-0 does not plan TCK-1")
 	}
@@ -120,7 +126,7 @@ func TestThePlannerToolsActOnlyWhileTheirRunPlans(t *testing.T) {
 	}
 	for _, c := range [][2]string{
 		{"list_tickets", `{}`}, {"get_ticket", `{"id":"TCK-1"}`}, {"plan_done", `{"summary":"x"}`},
-		{"create_subticket", `{"title":"x"}`},
+		{"create_subticket", `{"title":"x",` + sections + `}`},
 	} {
 		_, err := runTool(t, f.tr.planTools(tr), c[0], c[1])
 		refusal(t, err, "TCK-1 is review, not planning")

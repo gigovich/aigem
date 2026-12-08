@@ -1025,3 +1025,34 @@ func TestATicketRunIsShownItsImages(t *testing.T) {
 	}
 	t.Fatal("the run was sent no message")
 }
+
+func TestASubticketRunReadsItsParentAndSiblings(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	goal, err := f.tickets.Create(f.project, NewTicket{Title: "goal", Body: "Make rows two lines."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.Comment(f.project, goal.ID, "aigem", "- TCK-2: layout\n- TCK-3: colour"); err != nil {
+		t.Fatal(err)
+	}
+	var kids []string
+	for _, title := range []string{"layout", "colour"} {
+		k, err := f.tickets.Create(f.project, NewTicket{Title: title, Parent: goal.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.tickets.Update(f.project, k.ID, TicketPatch{Status: ptr(TicketReady)}); err != nil {
+			t.Fatal(err)
+		}
+		kids = append(kids, k.ID)
+	}
+	got := f.firstMessage(f.start(kids[0]).ID)
+	for _, want := range []string{
+		"## Part of TCK-1: goal", "Make rows two lines.", "aigem: - TCK-2: layout",
+		"- TCK-2: layout (running), this ticket\n", "- TCK-3: colour (ready)\n", ticketRule,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the first message lacks %q:\n%s", want, got)
+		}
+	}
+}

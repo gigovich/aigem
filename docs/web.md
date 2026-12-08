@@ -485,8 +485,15 @@ new branch `aigem/<TCK-n>` from `main` (or `master`) in the ticket's repository,
 autonomous run whose tools are rooted there. A worktree and branch an earlier run left are
 reused, so a ticket blocked by a restart continues where it stopped. The daemon adds
 `/.aigem/worktrees/` to the repository's `info/exclude` once. The run's first message is the
-ticket, the discussion, its attachments and the rule: call `ticket_done` with a summary when
-the work is complete.
+ticket, the discussion, its attachments and the rule: call `ticket_done` with a short Markdown
+summary when the work is complete, and never install, deploy, restart or stop aigem or any
+other service. A subticket's run also reads the plan it is part of: the parent's text and
+discussion, where the planner's summary is, and the list of its subtickets with their status.
+
+An autonomous run's `bash` refuses a command that names `systemctl`, `pkill`, `killall`,
+`launchctl`, `make install`, `go install`, `aigem-web` or `go/bin/aigem`. The check reads words:
+it stops a run that follows a deploy recipe, not one that hides the command, for example in a
+script it writes or by killing a process id.
 
 The first message of a ticket run and of a planner run lists every attachment of the ticket,
 and of its parent for a subticket, by name, type and size. When the run's model has
@@ -543,11 +550,15 @@ and "Run" for a fresh run), "Retry merge" for a blocked merge, else "Mark ready"
 "Plan" on a top-level `open` ticket without subtickets moves it to `planning` and opens a
 planner run: an autonomous run with the `read-only` capability profile (read, list and search
 tools; no writes, no shell) rooted at the ticket's repository main checkout. Its first message
-is the ticket, the discussion, its attachments, the project's repositories and the rule: split
-the ticket into subtickets that each fit one autonomous run, link them with dependencies, and
-call `plan_done` with a short summary. Its ticket tools are `list_tickets`, `get_ticket`,
-`create_subticket`, `delete_subticket`, `set_dependencies` and `plan_done`; they act only while
-the ticket is `planning` under that run, and write only its subtickets.
+is the ticket, the discussion, its attachments, the project's repositories and the planning
+rules (`planRule` in `internal/runner/ticketplan.go`): read the code first and cite `path:line`,
+keep a task one run can do as a single subticket, write each body in Markdown with the sections
+`## Context`, `## Current code`, `## Change`, `## Interfaces`, `## Done when` and
+`## Out of scope`, check the subtickets against the ticket before `plan_done`, and never plan a
+deploy. `create_subticket` refuses a body without those sections and names the missing ones.
+Its ticket tools are `list_tickets`, `get_ticket`, `create_subticket`, `delete_subticket`,
+`set_dependencies` and `plan_done`; they act only while the ticket is `planning` under that run,
+and write only its subtickets.
 
 The plan is a draft of ordinary `open` subtickets (`by: run RUN-n`). While the parent is
 `planning` or `review` its status is not derived from them, a draft has no status moves, and

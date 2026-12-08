@@ -24,7 +24,7 @@ import (
 
 const ticketRule = "Work in this worktree. Never install, deploy, restart or stop aigem or any other " +
 	"service: a person does that after the merge. When the work is complete, call ticket_done with a short " +
-	"summary. If you are stuck or need a decision, stop without calling it and make your last message " +
+	"Markdown summary. If you are stuck or need a decision, stop without calling it and make your last message " +
 	"only this, in Markdown:\n\n**Blocked:** <why, in one sentence>\n\n**To unblock:**\n" +
 	"1. <what the person must do or decide>\n2. <next step, if any>\n\n" +
 	"One short line per step, at most 5 steps. No logs, background or account of what you tried."
@@ -210,7 +210,8 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 	t.byRun[v.ID] = tr
 	t.mu.Unlock()
 	files, images := t.attached(project, tk.Ticket, v.Model)
-	op := RunOp{Op: OpSubmit, Text: ticketPrompt(tk.Ticket, files), Images: images}
+	op := RunOp{Op: OpSubmit, Text: ticketText(tk.Ticket, files) + t.planContext(project, tk.Ticket) + ticketRule,
+		Images: images}
 	if err := t.runs.Apply(v.ID, op); err != nil {
 		t.finish(project, id, v.ID, TicketBlocked, "the ticket could not be sent to the run: "+err.Error(), false)
 	}
@@ -706,8 +707,6 @@ func lastWords(ev uisession.Event) string {
 	return "the turn ended without ticket_done"
 }
 
-func ticketPrompt(tk Ticket, files []runFile) string { return ticketText(tk, files) + ticketRule }
-
 // ticketText is a ticket as a run reads it: its title, body, discussion and attachments.
 func ticketText(tk Ticket, files []runFile) string {
 	var b strings.Builder
@@ -737,6 +736,39 @@ func ticketText(tk Ticket, files []runFile) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// planContext is what a subticket run reads of the plan it is part of: the parent ticket with its
+// discussion, where the planner's summary is, and the subtickets beside it.
+func (t *TicketRuns) planContext(project string, tk Ticket) string {
+	if tk.Parent == "" {
+		return ""
+	}
+	p, err := t.tickets.Get(project, tk.Parent)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Part of %s: %s\n\n", p.ID, p.Title)
+	if p.Body != "" {
+		b.WriteString(p.Body + "\n\n")
+	}
+	for _, c := range p.Comments {
+		fmt.Fprintf(&b, "%s: %s\n\n", c.By, c.Text)
+	}
+	b.WriteString("### Subtickets of " + p.ID + "\n\n")
+	all, _ := t.tickets.List(project)
+	for _, k := range all {
+		if k.Parent != p.ID {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s: %s (%s)", k.ID, k.Title, k.Status)
+		if k.ID == tk.ID {
+			b.WriteString(", this ticket")
+		}
+		b.WriteString("\n")
+	}
+	return b.String() + "\n"
 }
 
 // A run's first message shows at most maxRunImages images of at most maxRunImageBytes each, so a

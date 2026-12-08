@@ -136,6 +136,11 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 				if err := json.Unmarshal(args, &in); err != nil {
 					return "", err
 				}
+				if missing := missingSections(in.Body); len(missing) > 0 {
+					return "", refuse("the body lacks %s: write it in Markdown with the sections ## %s, "+
+						"in that order, as the plan rules say", strings.Join(missing, ", "),
+						strings.Join(subticketSections, ", ## "))
+				}
 				if err := t.planRepo(ctx, tr.project, in.Repo); err != nil {
 					return "", err
 				}
@@ -179,10 +184,10 @@ func (t *TicketRuns) planTools(tr *ticketRun) []tools.Tool {
 				}
 				return fmt.Sprintf("%s waits for [%s].", v.ID, strings.Join(v.DependsOn, ", ")), nil
 			}},
-		&planTool{"plan_done", "Call this once the plan is complete, with a short summary for the person " +
-			"who reviews it. Do not call it while you still need an answer.",
+		&planTool{"plan_done", "Call this once the plan is complete, with a short Markdown summary for the " +
+			"person who reviews it. Do not call it while you still need an answer.",
 			`{"type":"object","properties":{"summary":{"type":"string",` +
-				`"description":"The plan in a few sentences."}},"required":["summary"]}`,
+				`"description":"Markdown: one short bullet per subticket."}},"required":["summary"]}`,
 			func(_ context.Context, args json.RawMessage) (string, error) {
 				var in struct {
 					Summary string `json:"summary"`

@@ -11,9 +11,50 @@ import (
 	"github.com/gigovich/aigem/internal/uisession"
 )
 
-const planRule = "Split this ticket into subtickets that each fit one autonomous run of a coding agent. " +
-	"Link them with dependencies. Read the code as much as you need; you cannot change it. " +
-	"When the plan is complete, call plan_done with a short summary."
+const planRule = `## How to plan
+
+Each subticket is done by one autonomous coding run with a small context. It reads its subticket,
+this ticket and the titles of the other subtickets, nothing else. You cannot change code.
+
+1. Read before you plan: open every file and function you will name, and cite them as ` + "`path:line`" + `.
+2. Do not split what one run can do (one component or area, about 150 changed lines or less):
+   create a single subticket that holds the whole task.
+3. Write each subticket body in Markdown, 150 to 400 words, with these sections in this order:
+   - ` + "`## Context`" + `: why, and which part of this ticket it covers.
+   - ` + "`## Current code`" + `: ` + "`path:line`" + ` and what the code does now.
+   - ` + "`## Change`" + `: the exact change as a bullet list; a short code block when it helps.
+   - ` + "`## Interfaces`" + `: what it takes from or gives to other subtickets (names, types, routes), or "None".
+   - ` + "`## Done when`" + `: a checklist (` + "`- [ ] ...`" + `) a reviewer can verify, with the test to add or update.
+   - ` + "`## Out of scope`" + `: what it must not touch.
+
+   Use bullet lists, not long paragraphs, and backticks for files, functions and commands.
+4. Link subtickets with dependencies when one needs another's result.
+5. Before plan_done, read each subticket back with get_ticket and check: every point of this ticket
+   is covered by exactly one subticket, nothing overlaps, the order works, and each one can be
+   understood alone. Fix what fails by deleting and recreating the subticket.
+6. Never plan a deploy, an install or a restart of aigem or any service: a person does that.
+
+Then call plan_done with a short Markdown summary: one bullet per subticket.`
+
+// subticketSections are the headings planRule asks every subticket body for, in order.
+var subticketSections = []string{"Context", "Current code", "Change", "Interfaces", "Done when", "Out of scope"}
+
+// missingSections lists the "## " headings of subticketSections that body lacks.
+func missingSections(body string) []string {
+	have := map[string]bool{}
+	for line := range strings.Lines(body) {
+		if h, ok := strings.CutPrefix(strings.TrimSpace(line), "## "); ok {
+			have[strings.ToLower(strings.TrimSpace(h))] = true
+		}
+	}
+	var out []string
+	for _, s := range subticketSections {
+		if !have[strings.ToLower(s)] {
+			out = append(out, "## "+s)
+		}
+	}
+	return out
+}
 
 // Plan opens a planner run on an open top-level ticket without subtickets: a read-only run at
 // the ticket's repository main checkout that splits it into draft subtickets.
