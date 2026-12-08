@@ -549,7 +549,7 @@ func openResponses(p Provider, m ModelInfo, cred Credential) (Backend, error) {
 // local one, or any that needs no auth. A server without the endpoint answers once with an error
 // and is not asked again.
 func tokenizeURLFor(p Provider) string {
-	if p.ID == LocalProviderID || p.Auth == AuthNone {
+	if !p.NeedsAuth() {
 		return strings.TrimRight(p.BaseURL, "/") + "/tokenize"
 	}
 	return ""

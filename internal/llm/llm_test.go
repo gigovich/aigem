@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,5 +88,48 @@ func TestMergeModelInfoTemperature(t *testing.T) {
 	m = mergeModelInfo(m, ModelInfo{ID: "m"})
 	if m.Temperature == nil || *m.Temperature != 1.0 {
 		t.Fatalf("temperature lost on merge with empty override: %+v", m)
+	}
+}
+
+func TestIsContextOverflow(t *testing.T) {
+	for msg, want := range map[string]bool{
+		`status 400: {"type":"exceed_context_size_error"}`:                       true,
+		"request (100016 tokens) exceeds the available context size":             true,
+		"context_length_exceeded":                                                true,
+		"This model's maximum context length is 8192 tokens":                     true,
+		"prompt is too long: 210000 tokens > 200000 maximum":                     true,
+		"status 400: invalid tool schema":                                        false,
+		"status 503: loading model":                                              false,
+		"the maximum prompt length is 131072 tokens, but the request was 140000": true,
+	} {
+		if got := IsContextOverflow(errors.New(msg)); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+	if IsContextOverflow(nil) {
+		t.Error("nil is an overflow")
+	}
+}
+
+func TestTokenizeStopsAskingAServerThatHasNoEndpoint(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		latch  bool
+	}{{http.StatusNotFound, true}, {http.StatusServiceUnavailable, false}} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(c.status)
+		}))
+		cl := NewClient(ClientConfig{BaseURL: srv.URL, TokenizeURL: srv.URL + "/tokenize"})
+		for range 2 {
+			if _, err := cl.Tokenize(t.Context(), "abc"); err == nil {
+				t.Fatalf("%d: no error", c.status)
+			}
+		}
+		srv.Close()
+		if want := map[bool]int{true: 1, false: 2}[c.latch]; calls != want {
+			t.Errorf("status %d: %d requests, want %d", c.status, calls, want)
+		}
 	}
 }

@@ -473,7 +473,13 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			// A reasoning model can spend its whole answer on thinking and say nothing. That is
 			// not an answer: drop it and ask once for an action.
 			nudged = true
-			a.messages[len(a.messages)-1] = llm.Message{Role: llm.RoleUser, Content: emptyReplyNudge}
+			stepDone(ev, "")
+			a.messages = a.messages[:len(a.messages)-1]
+			if last := &a.messages[len(a.messages)-1]; last.Role == llm.RoleUser {
+				last.Content += "\n\n" + emptyReplyNudge // keep user and assistant turns alternating
+			} else {
+				a.messages = append(a.messages, llm.Message{Role: llm.RoleUser, Content: emptyReplyNudge})
+			}
 			notice(ev, "the reply was empty - asking the model to act")
 			continue
 		}
@@ -593,9 +599,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Message, error) {
 	a.fitContext(ctx, ev)
 	var used llm.Usage
-	schemas, _ := json.Marshal(defs)
-	a.toolTokens = len(schemas) / 3
-	sent := servedPrompt{msgs: len(a.messages), bytes: promptBytes(a.messages)}
+	sent := servedPrompt{msgs: len(a.messages), bytes: promptBytes(a.messages), model: a.modelRef()}
 	msg, err := a.client.Stream(llm.WithUsageSink(ctx, &used), a.messages, defs, a.temp, func(e llm.StreamEvent) {
 		if e.Content != "" && ev.OnContent != nil {
 			ev.OnContent(e.Content)
@@ -604,9 +608,15 @@ func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Messa
 			ev.OnReasoning(e.Reasoning)
 		}
 	})
-	if used.InputTokens > 0 {
-		sent.tokens = used.InputTokens
-		a.served = sent
+	// A call without tools (a wrap-up, a forced answer) sent no schemas, so it does not stand for
+	// the next request of the turn, which does.
+	if len(defs) > 0 {
+		schemas, _ := json.Marshal(defs)
+		a.toolTokens = len(schemas) / 3
+		if used.InputTokens > 0 {
+			sent.tokens = used.InputTokens
+			a.served = sent
+		}
 	}
 	return msg, err
 }

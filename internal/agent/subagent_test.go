@@ -374,7 +374,7 @@ func (c *overflowClient) Stream(_ context.Context, _ []llm.Message, _ []llm.Tool
 		"llm: status 400: request (99000 tokens) exceeds the available context size (98304 tokens)")
 }
 
-func TestASubagentThatOverflowsFailsToItsParentAtOnce(t *testing.T) {
+func TestASubagentThatOverflowsTwiceFailsToItsParent(t *testing.T) {
 	reg, err := tools.NewRegistry(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

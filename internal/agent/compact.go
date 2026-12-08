@@ -333,12 +333,37 @@ func (a *Agent) SetSessionID(id string) {
 // servedPrompt is the prompt size the provider reported for a call, with the number and byte size
 // of the messages it sent. It holds while those messages are unchanged: an eviction, a summary or
 // a trim rewrites them, and the count falls back to estimates until the next call.
-type servedPrompt struct{ tokens, msgs, bytes int }
+type servedPrompt struct {
+	tokens, msgs, bytes int
+	model               string
+}
 
+// promptBytes is the size of the messages' text, plus their image count so an image that comes
+// or goes changes it too.
 func promptBytes(ms []llm.Message) int {
 	n := 0
 	for _, m := range ms {
-		n += len(messageText(m)) + len(m.Images)
+		n += len(m.Content) + len(m.Name) + len(m.Images)
+		for _, tc := range m.ToolCalls {
+			n += len(tc.Function.Name) + len(tc.Function.Arguments)
+		}
+	}
+	return n
+}
+
+// modelRef names the model behind the client, so a count from another model is not reused.
+func (a *Agent) modelRef() string {
+	if m, ok := a.client.(interface{ Model() llm.ModelInfo }); ok {
+		return m.Model().Ref()
+	}
+	return ""
+}
+
+// estimateAll estimates a conversation without the provider's count.
+func estimateAll(ms []llm.Message) int {
+	n := 0
+	for _, m := range ms {
+		n += estimateTokens(m)
 	}
 	return n
 }
@@ -347,7 +372,8 @@ func promptBytes(ms []llm.Message) int {
 // holds, plus count for each message after it; else count for all of them plus the tool schemas.
 func (a *Agent) countTokens(count func(llm.Message) int) int {
 	from, total := 0, a.toolTokens
-	if s := a.served; s.tokens > 0 && s.msgs <= len(a.messages) && promptBytes(a.messages[:s.msgs]) == s.bytes {
+	if s := a.served; s.tokens > 0 && s.msgs <= len(a.messages) && s.model == a.modelRef() &&
+		promptBytes(a.messages[:s.msgs]) == s.bytes {
 		from, total = s.msgs, s.tokens
 	}
 	for _, m := range a.messages[from:] {
@@ -417,8 +443,8 @@ type tokenizer interface {
 // permanently over budget and shred its history through eviction.
 const ImageTokenEstimate = 1600
 
-// accurateTokens sums the token count of the whole conversation at the decision
-// point, where precision matters more than the live gauge's chars/4 estimate.
+// accurateTokens is countTokens at a decision point, where a tokenizer's exact count is worth a
+// request.
 func (a *Agent) accurateTokens(ctx context.Context) int {
 	return a.countTokens(func(m llm.Message) int { return a.tokenize(ctx, m) })
 }
@@ -591,7 +617,7 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 		return "", err
 	}
 
-	before := a.ContextTokens()
+	before := estimateAll(a.messages)
 	newMsgs := make([]llm.Message, 0, 2+1+len(a.messages)-boundary)
 	newMsgs = append(newMsgs, a.messages[0], a.messages[goal])
 	newMsgs = append(newMsgs, summary)
@@ -599,7 +625,7 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 	a.messages = newMsgs
 
 	a.reportUsage(ev)
-	dropped := before - a.ContextTokens()
+	dropped := before - estimateAll(a.messages)
 	if dropped < 0 {
 		dropped = 0
 	}

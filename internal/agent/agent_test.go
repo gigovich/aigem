@@ -828,6 +828,10 @@ func TestTheContextCountIsTheServersOwnPlusWhatCameSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	ag := New(llm.NewClient(llm.ClientConfig{BaseURL: srv.URL, Info: llm.ModelInfo{ID: "m"}}), reg, 0.3, nil, "sys")
+	ag.messages = append(ag.messages, llm.Message{Role: llm.RoleUser, Content: "look"},
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "1", Type: "function",
+			Function: llm.FunctionCall{Name: "read_file", Arguments: `{"path":"a"}`}}}},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "1", Name: "read_file", Content: strings.Repeat("y", 2000)})
 	if _, err := ag.Run(context.Background(), "hi", Events{}); err != nil {
 		t.Fatal(err)
 	}
@@ -838,9 +842,9 @@ func TestTheContextCountIsTheServersOwnPlusWhatCameSince(t *testing.T) {
 	if n := ag.ContextTokens(); n < 5400 {
 		t.Fatalf("a 1000-byte tool result after the call counts %d in all, want about 400 more", n)
 	}
-	ag.messages[1].Content += " changed"
+	ag.messages, _ = evictToolResults(ag.messages, 0, 4)
 	if n := ag.ContextTokens(); n >= 5000 {
-		t.Fatalf("a rewritten history still uses the server's count: %d", n)
+		t.Fatalf("an evicted history still uses the server's count: %d", n)
 	}
 }
 
@@ -899,7 +903,7 @@ func TestAnEmptyReplyIsNudgedOnceNotTakenAsTheAnswer(t *testing.T) {
 	if err != nil || ans != "done" || fc.calls != 2 {
 		t.Fatalf("ans = %q, err = %v, calls = %d", ans, err, fc.calls)
 	}
-	if got := fc.last[len(fc.last)-1]; got.Role != llm.RoleUser || got.Content != emptyReplyNudge {
+	if got := fc.last[len(fc.last)-1]; got.Role != llm.RoleUser || !strings.HasSuffix(got.Content, emptyReplyNudge) {
 		t.Errorf("the retry was not the nudge: %+v", got)
 	}
 

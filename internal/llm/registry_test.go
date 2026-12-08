@@ -356,8 +356,7 @@ func TestOpenLocalNoAuth(t *testing.T) {
 	if c.tokenizeURL != "http://127.0.0.1:9280/tokenize" {
 		t.Fatalf("tokenizeURL = %q", c.tokenizeURL)
 	}
-	// chars/4 estimate when no real server is reachable is not used here; just
-	// confirm an api-key provider errors without a credential.
+	// Confirm an api-key provider errors without a credential.
 	op, om, _ := reg.Resolve("openai/gpt-5.6-sol")
 	if _, err := Open(op, om, Credential{Kind: AuthNone}, 0); err == nil {
 		t.Fatal("expected auth error for openai without credential")

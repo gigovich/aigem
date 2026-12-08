@@ -520,7 +520,7 @@ const maxAutoContinues = 5
 func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 	if tr.continues.Load() >= maxAutoContinues {
 		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** Work limit reached - the run "+
-			"kept stopping at its round limit without finishing.\n\n**To unblock:**\n"+
+			"kept stopping at its round limit or with an empty answer without finishing.\n\n**To unblock:**\n"+
 			"1. Read what is left in the run's last message below.\n"+
 			"2. Narrow or split the ticket if the work is too big for one run.\n\n"+
 			"**The run's last message:**\n\n"+lastWords(ev), false)

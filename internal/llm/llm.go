@@ -80,8 +80,9 @@ type Client struct {
 	auth        func(context.Context) (string, error) // bearer token; nil = no Authorization header
 	headers     map[string]string                     // extra request headers
 	tokenizeURL string                                // POST endpoint for exact counts; "" => ErrNoTokenizer
-	// noTokenize latches once the tokenize endpoint answers with an error status, so a server
-	// without one costs one request per process.
+	// noTokenize latches once the tokenize endpoint answers that it has none (a 4xx, or a body
+	// without tokens), so such a server costs one request per process. A 5xx or a network error
+	// may pass and does not latch.
 	noTokenize atomic.Bool
 	// noUsageOptIn latches once a server has rejected stream_options, so the
 	// fallback costs one 400 per process rather than one per call.
@@ -302,7 +303,7 @@ func IsContextOverflow(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	for _, s := range []string{"exceed_context_size", "exceeds the available context", "context_length_exceeded",
-		"maximum context length"} {
+		"maximum context length", "maximum prompt length", "prompt is too long"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
@@ -341,14 +342,17 @@ func (c *Client) Tokenize(ctx context.Context, text string) (int, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		c.noTokenize.Store(true)
+		if resp.StatusCode < 500 {
+			c.noTokenize.Store(true)
+		}
 		return 0, fmt.Errorf("llm: tokenize status %d: %s", resp.StatusCode, errBody(resp.Body))
 	}
 	var out struct {
 		Tokens []int `json:"tokens"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return 0, fmt.Errorf("llm: decode tokenize: %w", err)
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Tokens == nil {
+		c.noTokenize.Store(true)
+		return 0, fmt.Errorf("llm: tokenize answered without tokens: %v", err)
 	}
 	return len(out.Tokens), nil
 }
