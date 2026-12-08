@@ -23,6 +23,17 @@ func (f *fixture) openTicket(title string) string {
 	return v.ID
 }
 
+// autoTicket is an open ticket that auto-plans and auto-approves.
+func (f *fixture) autoTicket(title string) string {
+	f.t.Helper()
+	v, err := f.tickets.Create(f.project, NewTicket{Title: title, Body: "Plan " + title + ".",
+		AutoPlan: true, AutoApprove: true})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v.ID
+}
+
 func (f *fixture) plan(id string) RunView {
 	f.t.Helper()
 	v, err := f.tr.Plan(context.Background(), f.project, id)
@@ -349,5 +360,133 @@ func TestThePlanRuleAsksForEverySectionTheToolChecks(t *testing.T) {
 		if !strings.Contains(planRule, "`## "+s+"`") {
 			t.Errorf("planRule does not ask for ## %s", s)
 		}
+	}
+}
+
+// autoPlanned plans an auto-approving ticket into "Schema" (TCK-2) and "Handler" waiting for it
+// (TCK-3) with plan_done, and waits for the review.
+func (f *fixture) autoPlanned(id string) RunView {
+	f.t.Helper()
+	f.script.then(
+		call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("create_subticket", `{"title":"Handler","dependsOn":["TCK-2"],`+sections+`}`),
+		call("plan_done", `{"summary":"Two steps."}`), say("ok"))
+	v := f.plan(id)
+	f.next(id, 0)
+	f.idle(v.ID)
+	return v
+}
+
+func TestACompletedPlanIsAutoApprovedWhenTheTicketSaysSo(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.autoTicket("goal")
+	v := f.autoPlanned(id)
+	got := f.next(id, 0)
+	if got.Status != TicketReady || lastComment(got) != "Two steps." {
+		t.Fatalf("ticket = %s %q, want ready with the plan's comment", got.Status, lastComment(got))
+	}
+	kid, _ := f.tickets.Get(f.project, "TCK-2")
+	if kid.Status != TicketReady || !kid.Runnable {
+		t.Errorf("Schema = %s runnable %v, want ready and runnable", kid.Status, kid.Runnable)
+	}
+	// Handler waits for Schema, so it is ready but not runnable: the execution queue starts
+	// only the tickets whose waits are done.
+	handler, _ := f.tickets.Get(f.project, "TCK-3")
+	if handler.Status != TicketReady || handler.Runnable {
+		t.Errorf("Handler = %s runnable %v, want ready and not runnable", handler.Status, handler.Runnable)
+	}
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(v.ID); return !rv.Live })
+	if err := f.runs.Apply(v.ID, RunOp{Op: OpSubmit, Text: "go on"}); !errors.Is(err, ErrRunClosed) {
+		t.Errorf("a message to the auto-approved planner = %v, want ErrRunClosed", err)
+	}
+	if !f.toldAbout("ready: Two steps.") {
+		t.Error("the auto-approval was not announced")
+	}
+}
+
+func TestAutoApproveReadsTheMarkAtTheEndOfThePlan(t *testing.T) {
+	// A person turns auto-approve on while the plan runs: the plan is approved. The ticket
+	// auto-plans but does not auto-approve yet; auto-approve needs auto-plan.
+	f := newFixture(t, gitRepo(t, "main"))
+	created, err := f.tickets.Create(f.project, NewTicket{Title: "goal", Body: "Plan goal.", AutoPlan: true})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	id := created.ID
+	f.script.then(
+		func(ctx context.Context) (llm.Message, error) {
+			if _, err := f.tickets.Update(f.project, id, TicketPatch{AutoApprove: ptr(true)}); err != nil {
+				return llm.Message{}, err
+			}
+			return call("create_subticket", `{"title":"Schema",`+sections+`}`)(ctx)
+		},
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
+	v := f.plan(id)
+	f.idle(v.ID)
+	if got := f.next(id, 0); got.Status != TicketReady {
+		t.Errorf("turned on during planning = %s, want ready", got.Status)
+	}
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(v.ID); return !rv.Live })
+
+	// A person turns it off while the plan runs: the plan waits for a person.
+	f2 := newFixture(t, gitRepo(t, "main"))
+	id2 := f2.autoTicket("goal")
+	f2.script.then(
+		func(ctx context.Context) (llm.Message, error) {
+			if _, err := f2.tickets.Update(f2.project, id2, TicketPatch{AutoApprove: ptr(false)}); err != nil {
+				return llm.Message{}, err
+			}
+			return call("create_subticket", `{"title":"Schema",`+sections+`}`)(ctx)
+		},
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
+	v2 := f2.plan(id2)
+	f2.idle(v2.ID)
+	f2.idle(v2.ID)
+	if got := f2.next(id2, 0); got.Status != TicketReview || lastComment(got) != "One step." {
+		t.Errorf("turned off during planning = %s %q, want review", got.Status, lastComment(got))
+	}
+	waitUntil(t, func() bool { rv, _ := f2.runs.Get(v2.ID); return !rv.Live })
+	if k, _ := f2.tickets.Get(f2.project, "TCK-2"); k.Status != TicketOpen {
+		t.Errorf("the draft = %s, want open under review", k.Status)
+	}
+}
+
+func TestAnUnfinishedPlanWaitsForAPersonEvenWhenAutoApproveIsOn(t *testing.T) {
+	// A partial draft without plan_done.
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.autoTicket("goal")
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`), say("Part of the plan."))
+	f.plan(id)
+	if got := f.next(id, 0); got.Status != TicketReview || lastComment(got) != "Part of the plan." {
+		t.Fatalf("a partial draft = %s %q, want review", got.Status, lastComment(got))
+	}
+	if k, _ := f.tickets.Get(f.project, "TCK-2"); k.Status != TicketOpen {
+		t.Errorf("the draft = %s, want open under review", k.Status)
+	}
+
+	// An empty plan: plan_done, but no subticket was created.
+	f2 := newFixture(t, gitRepo(t, "main"))
+	id2 := f2.autoTicket("empty")
+	f2.script.then(call("plan_done", `{"summary":"Nothing to split."}`), say("ok"))
+	f2.plan(id2)
+	if got := f2.next(id2, 0); got.Status != TicketReview || lastComment(got) != "Nothing to split." {
+		t.Fatalf("an empty plan = %s %q, want review", got.Status, lastComment(got))
+	}
+
+	// An interrupted turn, even after plan_done.
+	f3 := newFixture(t, gitRepo(t, "main"))
+	id3 := f3.autoTicket("interrupted")
+	f3.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"One step."}`), hold())
+	v3 := f3.plan(id3)
+	waitUntil(t, func() bool { rv, _ := f3.runs.Get(v3.ID); return rv.Running && f3.script.left() == 0 })
+	if err := f3.runs.Apply(v3.ID, RunOp{Op: OpInterrupt}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f3.next(id3, 0); got.Status != TicketReview || lastComment(got) != "interrupted" {
+		t.Fatalf("interrupted = %s %q, want review", got.Status, lastComment(got))
+	}
+	if k, _ := f3.tickets.Get(f3.project, "TCK-2"); k.Status != TicketOpen {
+		t.Errorf("the draft = %s, want open under review", k.Status)
 	}
 }

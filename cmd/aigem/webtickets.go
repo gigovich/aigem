@@ -314,3 +314,13 @@ func (b *webBackend) ticketPlanned(_ string, v runner.TicketView, comment string
 	}
 	b.recordActivity(a)
 }
+
+// ticketApproved records a completed plan the daemon auto-approved in the activity feed.
+func (b *webBackend) ticketApproved(_ string, v runner.TicketView, summary string) {
+	a := web.Activity{Kind: "ticket.approved",
+		Text: "Auto-approved the plan of " + v.ID + ": " + firstLine(summary)}
+	if n := len(v.Runs); n > 0 {
+		a.RunRef = v.Runs[n-1]
+	}
+	b.recordActivity(a)
+}
