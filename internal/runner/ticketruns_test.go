@@ -80,6 +80,11 @@ func newFixture(t *testing.T, repo string) *fixture {
 			f.told = append(f.told, v.Status+": "+comment)
 			f.mu.Unlock()
 		},
+		Approved: func(_ string, v TicketView, summary string) {
+			f.mu.Lock()
+			f.told = append(f.told, v.Status+": "+summary)
+			f.mu.Unlock()
+		},
 	})
 	return f
 }

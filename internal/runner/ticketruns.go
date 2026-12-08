@@ -63,6 +63,8 @@ type TicketRunsConfig struct {
 	Finished func(project string, v TicketView, reason string)
 	// Planned is told when a planner run's ticket reaches review, with the comment it wrote.
 	Planned func(project string, v TicketView, comment string)
+	// Approved is told when a completed plan was auto-approved, with the plan_done summary.
+	Approved func(project string, v TicketView, summary string)
 	// Model is the model a run of role (config.RolePlanner, config.RoleImplementer) opens;
 	// empty, or a nil Model, takes the daemon's default.
 	Model func(role string) string
@@ -78,6 +80,7 @@ type TicketRuns struct {
 	projects *Projects
 	finished func(string, TicketView, string)
 	planned  func(string, TicketView, string)
+	approved func(string, TicketView, string)
 	model    func(string) string
 	vision   func(string) bool
 
@@ -123,7 +126,7 @@ type ticketPlace struct{ dir, repo, main, worktree, branch string }
 func NewTicketRuns(cfg TicketRunsConfig) *TicketRuns {
 	t := &TicketRuns{
 		runs: cfg.Runs, tickets: cfg.Tickets, projects: cfg.Projects, finished: cfg.Finished,
-		planned: cfg.Planned, model: cfg.Model, vision: cfg.Vision,
+		planned: cfg.Planned, approved: cfg.Approved, model: cfg.Model, vision: cfg.Vision,
 		byRun: map[string]*ticketRun{}, starting: map[string]bool{}, merging: map[string]*sync.Mutex{},
 	}
 	if t.finished == nil {
@@ -131,6 +134,9 @@ func NewTicketRuns(cfg TicketRunsConfig) *TicketRuns {
 	}
 	if t.planned == nil {
 		t.planned = func(string, TicketView, string) {}
+	}
+	if t.approved == nil {
+		t.approved = func(string, TicketView, string) {}
 	}
 	if t.model == nil {
 		t.model = func(string) string { return "" }
@@ -288,7 +294,7 @@ func (t *TicketRuns) Recover() {
 			case v.Status == TicketRunning && v.Progress == nil:
 				t.finish(p.ID, v.ID, v.Runs[n-1], TicketBlocked, "the daemon restarted", false)
 			case v.Status == TicketPlanning:
-				t.review(p.ID, v.ID, v.Runs[n-1], "the daemon restarted")
+				t.review(p.ID, v.ID, v.Runs[n-1], "the daemon restarted", "")
 			}
 		}
 	}
@@ -346,7 +352,7 @@ func (t *TicketRuns) detach(run, reason string) bool {
 	switch {
 	case err != nil:
 	case tr.plan && (v.Status == TicketPlanning || v.Status == TicketReview):
-		t.review(tr.project, tr.ticket, run, reason)
+		t.review(tr.project, tr.ticket, run, reason, "")
 	case !tr.plan && (v.Status == TicketRunning || v.Status == TicketBlocked):
 		t.finish(tr.project, tr.ticket, run, TicketBlocked, reason, v.MergePending)
 	}
@@ -497,7 +503,7 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 		case tr.plan:
 			if tk.Status == TicketPlanning {
 				tr.gone = true
-				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary))
+				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary), planDone(summary, ev))
 			}
 		case tk.Status != TicketRunning:
 		case summary == nil && roundLimit && !ev.Interrupted && ev.Error == "":

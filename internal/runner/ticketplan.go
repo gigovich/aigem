@@ -143,24 +143,53 @@ func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketV
 	files, images := t.attached(project, moved.Ticket, v.Model)
 	op := RunOp{Op: OpSubmit, Text: planPrompt(moved.Ticket, files, draft, repos), Images: images}
 	if err := t.runs.Apply(v.ID, op); err != nil {
-		t.review(project, tk.ID, v.ID, "the ticket could not be sent to the run: "+err.Error())
+		t.review(project, tk.ID, v.ID, "the ticket could not be sent to the run: "+err.Error(), "")
 	}
 	return t.runs.Get(v.ID)
 }
 
 // review hands a plan to a person with the comment the planner run left and ends the run's
 // session: Revise opens a new planner. It may be called with tr.mu held, so it does not detach.
-func (t *TicketRuns) review(project, id, run, comment string) {
+// A plan that ended with plan_done (done != "") is auto-approved when the ticket's saved
+// AutoApprove says so at this moment; anything else waits for a person.
+func (t *TicketRuns) review(project, id, run, comment string, done string) {
 	v, err := t.tickets.PlanReview(project, id, run, comment)
 	if err != nil {
 		slog.Warn("a plan could not be handed to review", "ticket", id, "err", err)
 		return
 	}
 	t.planned(project, v, comment)
+	if done != "" && v.AutoApprove {
+		t.autoApprove(project, id, run, done)
+		return
+	}
 	t.release(run)
 	if err := t.runs.Stop(run); err != nil && !errors.Is(err, ErrRunClosed) &&
 		!errors.Is(err, ErrNoRun) && !errors.Is(err, ErrRunsClosed) {
 		slog.Warn("a reviewed plan's run could not be stopped", "run", run, "err", err)
+	}
+}
+
+// autoApprove approves a completed plan without a person: the plan's own Approve, the same
+// readiness the manual button takes, and the planner's session ends. The subtickets go to the
+// execution queue as ready tickets; the dispatcher starts the ones whose waits are done.
+func (t *TicketRuns) autoApprove(project, id, run, done string) {
+	v, err := t.tickets.Approve(project, id)
+	if err != nil {
+		// A plan_done with no subticket to approve is not a plan; it stays for a person.
+		slog.Warn("an auto-approved plan could not be approved", "ticket", id, "err", err)
+		t.release(run)
+		if err := t.runs.Stop(run); err != nil && !errors.Is(err, ErrRunClosed) &&
+			!errors.Is(err, ErrNoRun) && !errors.Is(err, ErrRunsClosed) {
+			slog.Warn("an auto-approved plan's run could not be stopped", "run", run, "err", err)
+		}
+		return
+	}
+	t.approved(project, v, done)
+	t.release(run)
+	if err := t.runs.Stop(run); err != nil && !errors.Is(err, ErrRunClosed) &&
+		!errors.Is(err, ErrNoRun) && !errors.Is(err, ErrRunsClosed) {
+		slog.Warn("an auto-approved plan's run could not be stopped", "run", run, "err", err)
 	}
 }
 
@@ -175,6 +204,16 @@ func planWords(ev uisession.Event, summary *string) string {
 		return ev.Text
 	}
 	return "the turn ended without plan_done"
+}
+
+// planDone reports the plan as plan_done left it: the summary when the turn ended cleanly with
+// one, and "" when the turn was interrupted, errored or ended without plan_done. Success is
+// read from the plan_done result, never from the comment's text or the drafts alone.
+func planDone(summary *string, ev uisession.Event) string {
+	if summary == nil || ev.Interrupted || ev.Error != "" {
+		return ""
+	}
+	return *summary
 }
 
 func planPrompt(tk Ticket, files []runFile, draft []TicketView, repos []Repository) string {
