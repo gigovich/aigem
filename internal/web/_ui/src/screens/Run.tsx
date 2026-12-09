@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { clock, elapsed, tokens as tokenLabel } from '@/lib/format'
 import { navigate } from '@/lib/route'
-import { readable } from '@/lib/text'
+import { displayPath } from '@/lib/text'
 import type { RunOp } from '@/lib/wire'
 import type { RunSocketState } from '@/lib/socket'
 import { explain, refresh, setBanner, useApp } from '@/state/app'
@@ -84,7 +84,7 @@ export function Run({ run, runId, state, send }: Props) {
   const files = run.files.map((f) => ({
     icon: f.created ? '+' : '~',
     color: f.created ? 'var(--added)' : 'var(--modified)',
-    text: readable(f.path),
+    text: displayPath(f.path, record?.root),
     created: f.created,
   }))
 

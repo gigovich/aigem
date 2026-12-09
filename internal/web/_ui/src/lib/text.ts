@@ -29,6 +29,29 @@ export function readable(text: string): string {
 }
 
 /**
+ * A file path as the Files-touched list shows it.
+ *
+ * The run's root is already a field of its own, so a row that repeated it
+ * pushes the part that tells two same-named files apart behind the
+ * ellipsis. A path inside the root is shown from the root down; the
+ * separator is matched, not just the prefix, so a sibling such as
+ * `/work/TCK-320/file` under root `/work/TCK-32` keeps its full name.
+ * Paths that are already relative, that lie outside the root, or that have
+ * no known root are left as they are. The result is made readable, as the
+ * full path would have been.
+ */
+export function displayPath(path: string, root?: string | null): string {
+  let label = path
+  if (root) {
+    const prefix = root.replace(/\/+$/, '')
+    // The root `/` itself: every absolute path is inside it.
+    const base = prefix === '' ? '/' : `${prefix}/`
+    if (path.startsWith(base) && path.length > base.length) label = path.slice(base.length)
+  }
+  return readable(label)
+}
+
+/**
  * A URL this page is willing to follow: http, https, mailto, or a link back
  * into the application.
  *
