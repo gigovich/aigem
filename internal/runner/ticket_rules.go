@@ -152,6 +152,8 @@ func checkDeps(rows []Ticket, t Ticket, deps []string) ([]string, error) {
 			return nil, refuse("%s cannot wait for its own parent %s", t.ID, d)
 		case rows[i].Parent == t.ID:
 			return nil, refuse("%s cannot wait for its own subticket %s", t.ID, d)
+		case rows[i].Review:
+			return nil, refuse("%s is a review; nothing waits for it", d)
 		case isDraft(rows, rows[i]) && rows[i].Parent != t.Parent:
 			return nil, refuse("%s is a draft of %s's plan", d, rows[i].Parent)
 		}

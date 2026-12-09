@@ -581,7 +581,7 @@ At the end of every planner turn the ticket goes to `review` with the summary of
 else the agent's last message, or "interrupted" / "the turn ended with an error: ...", and the
 planner run's session ends: no live run waits for the person. Then a person decides:
 
-- "Approve": every subticket becomes `ready`, a review subticket is added (see Review below)
+- "Approve": every subticket becomes `ready`, a review subticket is added (see Review subticket)
   and the parent follows its subtickets again. Refused while the plan has no subticket.
 - "Reject" with a reason: the subtickets are deleted and the ticket is `open` again with the
   comment "Plan rejected: <reason>".
@@ -595,23 +595,26 @@ with "the run was deleted", and a daemon restart with "the daemon restarted"; th
 Activity: `ticket.planned`, `ticket.approved` and `ticket.rejected`. The Tickets screen's
 "Needs you" filter lists `blocked` tickets and plans in `review`.
 
-## Review
+## Review subticket
 
 An approved plan gets one more subticket, `Review: <title>` (`review: true`, by `aigem`, repo
 `""`), that waits for every other subticket, so it runs last and the parent is not `done`
-before it. A subticket closed by a person counts as finished for the review, and deleting one
-drops it from the review's waits. A subticket added to the parent later joins them, and a
-`done` review goes back to `ready` to review it.
+before it. Nothing may wait for it. A subticket closed by a person counts as finished for the
+review, and deleting one drops it from the review's waits. A subticket added to the parent
+later joins them, and a `done` review goes back to `ready` to review it.
 
 A review round is read-only, at the project directory. It starts on the planner model, which
 reads the parent, each subticket's summary and the files its merge changed (`merged` is the
-merge commit), and `review_diff` for the diff itself. When the changes are small and routine it
-calls `delegate_review` and the round goes on on the implementer model. Problems become fix
-subtickets through `create_fix` (same body sections as a plan, `ready` at once, by the review's
-run); the review then waits for them and runs again. Only the planner model closes the review:
-`review_done` with `approve` closes it, with `fixes` sends it back for its fixes. The
-implementer ends with `review_report`; with no fix filed, a planner run opens on that report
-and decides, without delegating again. A verdict that contradicts the fixes filed is refused.
+merge commit), and `review_diff` for the diff itself. Every round ends with `review_done` and a
+verdict: `approve`, `fixes`, or, for the planner's first run of a round, `delegate`, which hands
+the round to the implementer model. Problems become fix subtickets through `create_fix` (same
+body sections as a plan, at most 5 a round, `ready` at once, by the review's run); the review
+then waits for them and runs again. Only the planner model closes the review: its `approve`
+closes it. The implementer's `approve` opens a planner run on its report instead, which decides
+and cannot delegate again. A verdict that contradicts the fixes filed is refused.
+
+Fix subtickets run without a person, and a review reads text that models wrote (summaries,
+diffs). A blocked fix holds the review, and so the parent, until a person acts on it.
 
 At most 3 rounds may ask for fixes (`reviewRound`). In the next one `create_fix` is refused and
 `fixes` blocks the review for a person; moving it back to `ready` starts the count again. A
@@ -622,9 +625,10 @@ the review as it does a ticket run.
 
 The dispatcher presses "Run" by itself. Each project has `slots` (0 to 8, default 0: off) and
 `paused`. While fewer of its tickets are `running` than there are slots, the daemon starts the
-oldest runnable ticket. A slot is a `running` ticket, whoever started it, a review included; blocked tickets and
-planner runs take none. A person's "Run" during a pass can briefly put one ticket over the
-slots. The daemon's limit of 32 live runs still applies. The dispatcher never plans.
+oldest runnable ticket. A slot is a `running` ticket, whoever started it, a review included;
+blocked tickets and planner runs take none. A person's "Run" during a pass can briefly put one
+ticket over the slots. The daemon's limit of 32 live runs still applies. The dispatcher never
+plans.
 
 It looks again after every ticket or project change and every 30 seconds. A start the ticket
 itself cannot make (a path in the way of the worktree, not a git checkout) moves it to

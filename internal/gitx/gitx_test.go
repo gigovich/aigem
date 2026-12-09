@@ -238,13 +238,16 @@ func TestCommitDiffShowsWhatAMergeBrought(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, err := CommitDiff(context.Background(), dir, sha, false)
+	diff, err := CommitDiff(context.Background(), dir, sha)
 	if err != nil || !strings.Contains(diff, "+alpha") || !strings.Contains(diff, "+beta") {
 		t.Errorf("diff = %q, %v", diff, err)
 	}
-	stat, err := CommitDiff(context.Background(), dir, sha, true)
+	stat, err := CommitDiff(context.Background(), dir, sha, "--stat")
 	if err != nil || !strings.Contains(stat, "a.txt") || !strings.Contains(stat, "b.txt") ||
 		strings.Contains(stat, "+alpha") {
 		t.Errorf("stat = %q, %v", stat, err)
+	}
+	if !MergeOf(context.Background(), dir, sha, "side") || MergeOf(context.Background(), dir, sha+"^1", "side") {
+		t.Error("MergeOf does not tell the merge of side from its first parent")
 	}
 }

@@ -77,22 +77,6 @@ func (t *Tickets) AddFix(project, review, run string, n NewTicket) (TicketView, 
 	return views[0], nil
 }
 
-// Fixes counts the fix subtickets run filed.
-func (t *Tickets) Fixes(project, run string) int {
-	views, err := t.List(project)
-	if err != nil {
-		return 0
-	}
-	by := "run " + run
-	n := 0
-	for _, v := range views {
-		if v.By == by {
-			n++
-		}
-	}
-	return n
-}
-
 // ReviewFixes ends a round that asked for fixes: the review waits for them and counts the round.
 func (t *Tickets) ReviewFixes(project, id, run, summary string) (TicketView, error) {
 	return t.endReview(project, id, run, summary, func(r *Ticket, _ []Ticket) {

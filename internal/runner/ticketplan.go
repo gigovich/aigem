@@ -92,12 +92,6 @@ func (t *TicketRuns) Plan(ctx context.Context, project, id string) (RunView, err
 // the ticket already moved) the run is deleted again.
 func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketView,
 	move func(run string) (TicketView, error)) (RunView, error) {
-	t.mu.Lock()
-	closed := t.closed
-	t.mu.Unlock()
-	if closed {
-		return RunView{}, ErrRunsClosed
-	}
 	pl, err := t.place(ctx, project, tk.Ticket)
 	if err != nil {
 		return RunView{}, err
@@ -110,27 +104,11 @@ func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketV
 		return RunView{}, err
 	}
 	tr := &ticketRun{project: project, ticket: tk.ID, plan: true, profile: readOnlyProfile}
-	tr.ctx, tr.cancel = context.WithCancel(context.Background())
-	v, err := t.runs.Create(ctx, RunRequest{
-		Mode: ModeAutonomous, Profile: readOnlyProfile, Title: "Plan " + tk.ID + ": " + tk.Title,
-		ProjectID: project, TicketID: tk.ID, Dir: pl.repo, Tools: t.planTools(tr), Model: t.model(config.RolePlanner),
-		OnTurn: t.turnHandler(tr),
-	})
+	v, moved, err := t.openTicketRun(ctx, tr, RunRequest{
+		Profile: readOnlyProfile, Title: "Plan " + tk.ID + ": " + tk.Title, Dir: pl.repo, Tools: t.planTools(tr),
+		Model: t.model(config.RolePlanner),
+	}, move)
 	if err != nil {
-		tr.cancel()
-		return RunView{}, err
-	}
-	tr.run = v.ID
-	// Registered before the move, so a Stop in between finds the run and lets its ticket go.
-	t.mu.Lock()
-	t.byRun[v.ID] = tr
-	t.mu.Unlock()
-	moved, err := move(v.ID)
-	if err != nil {
-		t.release(v.ID)
-		if rmErr := t.runs.Remove(v.ID); rmErr != nil {
-			slog.Warn("a planner run that could not start was not deleted", "run", v.ID, "err", rmErr)
-		}
 		return RunView{}, err
 	}
 	all, _ := t.tickets.List(project)

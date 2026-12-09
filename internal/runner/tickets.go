@@ -570,8 +570,7 @@ func (t *Tickets) remove(project, id, run string) error {
 			switch {
 			case !slices.Contains(other.DependsOn, id):
 			case other.Review:
-				tab.Tickets[k].DependsOn = slices.DeleteFunc(slices.Clone(other.DependsOn),
-					func(d string) bool { return d == id })
+				tab.Tickets[k].DependsOn = slices.DeleteFunc(tab.Tickets[k].DependsOn, func(d string) bool { return d == id })
 			default:
 				return nil, refuse("%s waits for %s; close it instead", other.ID, id)
 			}

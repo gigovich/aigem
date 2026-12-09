@@ -43,19 +43,12 @@ func reviewFixture(t *testing.T) *fixture {
 
 func (f *fixture) tool(tr *ticketRun, name, args string) (string, error) {
 	f.t.Helper()
-	i := slices.IndexFunc(f.tr.reviewTools(tr), func(tl tools.Tool) bool { return tl.Name() == name })
+	ts := f.tr.reviewTools(tr)
+	i := slices.IndexFunc(ts, func(tl tools.Tool) bool { return tl.Name() == name })
 	if i < 0 {
 		return "", refuse("no tool %s", name)
 	}
-	return f.tr.reviewTools(tr)[i].Run(context.Background(), json.RawMessage(args))
-}
-
-func toolNames(ts []tools.Tool) []string {
-	var out []string
-	for _, tl := range ts {
-		out = append(out, tl.Name())
-	}
-	return out
+	return ts[i].Run(context.Background(), json.RawMessage(args))
 }
 
 func TestAnApprovedReviewRunsOnThePlannerModelAndClosesTheGoal(t *testing.T) {
@@ -74,7 +67,7 @@ func TestAnApprovedReviewRunsOnThePlannerModelAndClosesTheGoal(t *testing.T) {
 	}
 	msg := f.firstMessage(v.ID)
 	for _, want := range []string{"# TCK-1: goal", "### TCK-2: Schema (done)", "notes.txt", "Added notes.",
-		"delegate_review", "round 1"} {
+		"verdict delegate", "round 1"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("first message lacks %q:\n%s", want, msg)
 		}
@@ -100,8 +93,8 @@ func TestFixesRunThenTheReviewRunsAgain(t *testing.T) {
 
 func TestADelegatedReviewRunsOnTheImplementerAndThePlannerDecides(t *testing.T) {
 	f := reviewFixture(t)
-	f.script.then(call("delegate_review", `{"reason":"Small change."}`), say("ok"),
-		call("review_report", `{"summary":"Nothing found."}`), say("ok"),
+	f.script.then(call("review_done", `{"verdict":"delegate","summary":"Small change."}`), say("ok"),
+		call("review_done", `{"verdict":"approve","summary":"Nothing found."}`), say("ok"),
 		call("review_done", `{"verdict":"approve","summary":"Agreed."}`), say("ok"))
 	f.start("TCK-3")
 	got := f.next("TCK-3", 0)
@@ -111,60 +104,102 @@ func TestADelegatedReviewRunsOnTheImplementerAndThePlannerDecides(t *testing.T) 
 	if want := []string{"x/plan", "x/impl", "x/plan"}; !slices.Equal(f.asked[len(f.asked)-3:], want) {
 		t.Errorf("runs asked for %q, want %q at the end", f.asked, want)
 	}
-	if msg := f.firstMessage(got.Runs[1]); !strings.Contains(msg, "review_report") ||
-		strings.Contains(msg, "delegate_review") {
+	if msg := f.firstMessage(got.Runs[1]); !strings.Contains(msg, "the planner model decides on your report") {
 		t.Errorf("implementer's message:\n%s", msg)
 	}
 	if msg := f.firstMessage(got.Runs[2]); !strings.Contains(msg, "Nothing found.") ||
-		strings.Contains(msg, "delegate_review") {
+		strings.Contains(msg, "verdict delegate") {
 		t.Errorf("confirm message:\n%s", msg)
 	}
 }
 
-func TestEachReviewerHasItsOwnTools(t *testing.T) {
-	f := reviewFixture(t)
+func TestEachReviewerHasItsOwnVerdicts(t *testing.T) {
 	for _, c := range []struct {
-		tr         *ticketRun
-		has, lacks string
+		tr   *ticketRun
+		want []string
 	}{
-		{&ticketRun{review: config.RolePlanner}, "delegate_review", "review_report"},
-		{&ticketRun{review: config.RolePlanner, confirm: true}, "review_done", "delegate_review"},
-		{&ticketRun{review: config.RoleImplementer}, "review_report", "review_done"},
+		{&ticketRun{reviewer: config.RolePlanner}, []string{"approve", "fixes", "delegate"}},
+		{&ticketRun{reviewer: config.RolePlanner, confirm: true}, []string{"approve", "fixes"}},
+		{&ticketRun{reviewer: config.RoleImplementer}, []string{"approve", "fixes"}},
 	} {
-		names := toolNames(f.tr.reviewTools(c.tr))
-		if !slices.Contains(names, c.has) || slices.Contains(names, c.lacks) || !slices.Contains(names, "create_fix") {
-			t.Errorf("%+v has %v", c.tr, names)
+		if got := verdicts(c.tr); !slices.Equal(got, c.want) {
+			t.Errorf("%+v may give %v, want %v", c.tr, got, c.want)
 		}
 	}
 }
 
+// running starts the review TCK-3 under a run id of its own and returns its ticketRun.
+func (f *fixture) running(role, run string) *ticketRun {
+	f.t.Helper()
+	if _, err := f.tickets.Start(f.project, "TCK-3", run); err != nil {
+		f.t.Fatal(err)
+	}
+	return &ticketRun{project: f.project, ticket: "TCK-3", run: run, reviewer: role}
+}
+
 func TestAVerdictThatContradictsTheFixesIsRefused(t *testing.T) {
 	f := reviewFixture(t)
-	if _, err := f.tickets.Start(f.project, "TCK-3", "RUN-50"); err != nil {
-		t.Fatal(err)
-	}
-	tr := &ticketRun{project: f.project, ticket: "TCK-3", run: "RUN-50", review: config.RolePlanner}
+	tr := f.running(config.RolePlanner, "RUN-50")
 	_, err := f.tool(tr, "review_done", `{"verdict":"fixes","summary":"x"}`)
 	refusal(t, err, "file the fixes with create_fix first, or approve")
-	if _, err := f.tool(tr, "create_fix", `{"title":"Fix",`+sections+`}`); err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.tool(tr, "review_done", `{"verdict":"approve","summary":"x"}`)
-	refusal(t, err, "you filed 1 fixes this round; call review_done with verdict fixes")
-	_, err = f.tool(tr, "delegate_review", `{"reason":"x"}`)
-	refusal(t, err, "you filed 1 fixes this round; call review_done with verdict fixes")
 	_, err = f.tool(tr, "create_fix", `{"title":"Fix","body":"no sections"}`)
 	if err == nil {
 		t.Error("a fix without the sections was filed")
 	}
-	other := &ticketRun{project: f.project, ticket: "TCK-3", run: "RUN-51", review: config.RolePlanner}
+	if _, err := f.tool(tr, "create_fix", `{"title":"Fix",`+sections+`}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"approve", "delegate"} {
+		_, err = f.tool(tr, "review_done", `{"verdict":"`+v+`","summary":"x"}`)
+		refusal(t, err, "you filed 1 fixes this round; the verdict is fixes")
+	}
+	other := &ticketRun{project: f.project, ticket: "TCK-3", run: "RUN-51", reviewer: config.RolePlanner}
 	_, err = f.tool(other, "review_done", `{"verdict":"approve","summary":"x"}`)
 	refusal(t, err, "TCK-3 is driven by another run")
 }
 
+func TestNoFixAfterTheVerdictAndAtMostFivePerRound(t *testing.T) {
+	f := reviewFixture(t)
+	tr := f.running(config.RolePlanner, "RUN-50")
+	if _, err := f.tool(tr, "review_done", `{"verdict":"approve","summary":"ok"}`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.tool(tr, "create_fix", `{"title":"Late",`+sections+`}`)
+	refusal(t, err, "the round has its verdict; end your turn")
+	tr.verdict.Store(nil)
+	tr.fixes.Store(maxFixesPerRound)
+	_, err = f.tool(tr, "create_fix", `{"title":"Sixth",`+sections+`}`)
+	refusal(t, err, "a round files at most 5 fixes")
+}
+
+func TestAnImplementerReviewWithFixesSendsTheReviewBack(t *testing.T) {
+	f := reviewFixture(t)
+	f.script.then(call("review_done", `{"verdict":"delegate","summary":"Small."}`), say("ok"),
+		call("create_fix", `{"title":"Fix notes",`+sections+`}`),
+		call("review_done", `{"verdict":"fixes","summary":"One fix."}`), say("ok"))
+	f.start("TCK-3")
+	got := f.next("TCK-3", 0)
+	if got.Status != TicketReady || got.ReviewRound != 1 || lastComment(got) != "One fix." || len(got.Runs) != 2 {
+		t.Fatalf("review = %s round %d %q runs %v", got.Status, got.ReviewRound, lastComment(got), got.Runs)
+	}
+}
+
+func TestStoppingAReviewRunBlocksTheReview(t *testing.T) {
+	f := reviewFixture(t)
+	f.script.then(hold())
+	v := f.start("TCK-3")
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(v.ID); return rv.Running })
+	if err := f.tr.Stop(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.next("TCK-3", 0); got.Status != TicketBlocked || lastComment(got) != "stopped by a person" {
+		t.Errorf("review = %s %q", got.Status, lastComment(got))
+	}
+}
+
 func TestReviewDiffShowsWhatASubticketMerged(t *testing.T) {
 	f := reviewFixture(t)
-	tr := &ticketRun{project: f.project, ticket: "TCK-3", review: config.RolePlanner}
+	tr := &ticketRun{project: f.project, ticket: "TCK-3", reviewer: config.RolePlanner}
 	out, err := f.tr.reviewDiff(context.Background(), tr, "TCK-2")
 	if err != nil || !strings.Contains(out, "notes.txt") || !strings.Contains(out, "+notes") {
 		t.Errorf("diff = %q, %v", out, err)

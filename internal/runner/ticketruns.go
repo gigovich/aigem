@@ -99,11 +99,13 @@ type ticketRun struct {
 	project, ticket, run string
 	// plan marks a planner run: its turn end sends the ticket to review.
 	plan bool
-	// review is the role (config.RolePlanner or config.RoleImplementer) of a run reviewing a
+	// reviewer is the role (config.RolePlanner or config.RoleImplementer) of a run reviewing a
 	// review subticket; confirm marks a planner run deciding on the implementer's report.
-	review  string
-	confirm bool
-	verdict atomic.Pointer[reviewVerdict]
+	reviewer string
+	confirm  bool
+	verdict  atomic.Pointer[reviewVerdict]
+	// fixes counts the fix subtickets the run filed.
+	fixes atomic.Int32
 	// profile is the capability profile the run was opened with. The record does not keep
 	// it, so a resume restores what the run had and nothing more.
 	profile string
@@ -199,7 +201,7 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 		}
 	}
 	if tk.Review {
-		return t.openReview(ctx, project, tk.Ticket, config.RolePlanner, false, "",
+		return t.openReview(ctx, project, tk.Ticket, config.RolePlanner, "",
 			func(run string) (TicketView, error) { return t.tickets.Start(project, id, run) })
 	}
 	pl, err := t.place(ctx, project, tk.Ticket)
@@ -381,10 +383,7 @@ func (t *TicketRuns) Pause(run string) error {
 
 // finishTool is the tool that ends tr's work.
 func finishTool(tr *ticketRun) string {
-	switch {
-	case tr.review == config.RoleImplementer:
-		return "review_report"
-	case tr.review != "":
+	if tr.reviewer != "" {
 		return "review_done"
 	}
 	return "ticket_done"
@@ -393,7 +392,7 @@ func finishTool(tr *ticketRun) string {
 // resumeText is what a resumed run is told: it continues the ticket, not a new
 // one. The startup scenario is not repeated - the conversation carries it.
 func resumeText(tr *ticketRun) string {
-	if tr.review != "" {
+	if tr.reviewer != "" {
 		return "The run was paused and resumed by a person. Continue the review from where it stopped; the " +
 			"review so far is in the conversation. Call " + finishTool(tr) + " when the review is complete."
 	}
@@ -464,7 +463,8 @@ func (t *TicketRuns) Resume(ctx context.Context, run string) (RunView, error) {
 
 	var req RunRequest
 	switch {
-	case tr.review != "":
+	case tr.reviewer != "":
+		tr.verdict.Store(nil)
 		req = RunRequest{Profile: tr.profile, Tools: t.reviewTools(tr)}
 	case tr.plan:
 		req = RunRequest{Profile: tr.profile, Tools: t.planTools(tr)}
@@ -703,7 +703,8 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 			slog.Warn("a ticket run's new turn could not take its ticket back", "ticket", tr.ticket, "err", err)
 		}
 	case uisession.KindTurnEnd:
-		summary := tr.summary.Swap(nil)
+		summary, verdict := tr.summary.Swap(nil), tr.verdict.Swap(nil)
+		ended := summary != nil || verdict != nil
 		// Only a turn that holds its ticket running (planning, for a planner) decides; a turn that
 		// could not take the ticket back, or a turn_end delivered twice, finds it in another state.
 		tk, err := t.tickets.Get(tr.project, tr.ticket)
@@ -715,20 +716,12 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary), planDone(summary, ev))
 			}
 		case tk.Status != TicketRunning:
-		case tr.review != "":
-			verdict := tr.verdict.Swap(nil)
-			switch {
-			case verdict == nil && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
-				t.continueOrBlock(tr, ev)
-			case verdict == nil || ev.Interrupted || ev.Error != "":
-				t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
-			default:
-				t.decideReview(tr, verdict)
-			}
-		case summary == nil && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
+		case !ended && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
 			t.continueOrBlock(tr, ev)
-		case summary == nil || ev.Interrupted || ev.Error != "":
+		case !ended || ev.Interrupted || ev.Error != "":
 			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
+		case verdict != nil:
+			t.decideReview(tr, verdict)
 		default:
 			t.deliver(tr, tk.Title, *summary)
 		}
@@ -853,20 +846,57 @@ func (t *TicketRuns) complete(project, id string, pl ticketPlace, comment, run, 
 	if err := gitx.WorktreeRemove(context.Background(), pl.repo, pl.worktree, false); err != nil {
 		comment += fmt.Sprintf("\n\nThe worktree was kept at %s: %v", pl.worktree, err)
 	}
-	t.finishMerged(project, id, run, TicketDone, comment, false, sha)
-}
-
-func (t *TicketRuns) finish(project, id, run, status, comment string, mergePending bool) {
-	t.finishMerged(project, id, run, status, comment, mergePending, "")
-}
-
-func (t *TicketRuns) finishMerged(project, id, run, status, comment string, mergePending bool, sha string) {
-	v, err := t.tickets.Finish(project, id, run, status, comment, mergePending, sha)
+	if !gitx.MergeOf(context.Background(), pl.repo, sha, pl.branch) {
+		sha = ""
+	}
+	v, err := t.tickets.Finish(project, id, run, TicketDone, comment, false, sha)
 	if err != nil {
 		slog.Warn("a ticket run's outcome could not be recorded", "ticket", id, "err", err)
 		return
 	}
 	t.finished(project, v, comment)
+}
+
+func (t *TicketRuns) finish(project, id, run, status, comment string, mergePending bool) {
+	v, err := t.tickets.Finish(project, id, run, status, comment, mergePending, "")
+	if err != nil {
+		slog.Warn("a ticket run's outcome could not be recorded", "ticket", id, "err", err)
+		return
+	}
+	t.finished(project, v, comment)
+}
+
+// openTicketRun opens tr's autonomous run from req and lets move hand it the ticket. When move
+// refuses (a second click finds the ticket already moved) the run is deleted again.
+func (t *TicketRuns) openTicketRun(ctx context.Context, tr *ticketRun, req RunRequest,
+	move func(run string) (TicketView, error)) (RunView, TicketView, error) {
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		return RunView{}, TicketView{}, ErrRunsClosed
+	}
+	tr.ctx, tr.cancel = context.WithCancel(context.Background())
+	req.Mode, req.ProjectID, req.TicketID, req.OnTurn = ModeAutonomous, tr.project, tr.ticket, t.turnHandler(tr)
+	v, err := t.runs.Create(ctx, req)
+	if err != nil {
+		tr.cancel()
+		return RunView{}, TicketView{}, err
+	}
+	tr.run = v.ID
+	// Registered before the move, so a Stop in between finds the run and lets its ticket go.
+	t.mu.Lock()
+	t.byRun[v.ID] = tr
+	t.mu.Unlock()
+	moved, err := move(v.ID)
+	if err != nil {
+		t.release(v.ID)
+		if rmErr := t.runs.Remove(v.ID); rmErr != nil {
+			slog.Warn("a ticket run that could not start was not deleted", "run", v.ID, "err", rmErr)
+		}
+		return RunView{}, TicketView{}, err
+	}
+	return v, moved, nil
 }
 
 // release lets go of a run's ticket run and cancels what it has in flight.

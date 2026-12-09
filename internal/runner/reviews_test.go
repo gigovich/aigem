@@ -160,9 +160,6 @@ func TestAFixJoinsTheReviewReady(t *testing.T) {
 	if r := get(t, ts, "TCK-4"); r.Status != TicketRunning || !slices.Contains(r.DependsOn, fix.ID) {
 		t.Errorf("review = %s waiting for %v", r.Status, r.DependsOn)
 	}
-	if n := ts.Fixes("PRJ-1", "RUN-4"); n != 1 {
-		t.Errorf("fixes = %d, want 1", n)
-	}
 }
 
 func TestOnlyTheDrivingRunMovesAReview(t *testing.T) {
@@ -224,6 +221,14 @@ func TestApproveWithANewSiblingWaits(t *testing.T) {
 	if g := get(t, ts, "TCK-1"); g.Status == TicketDone {
 		t.Error("the goal closed with an unreviewed subticket")
 	}
+}
+
+func TestNothingWaitsForAReview(t *testing.T) {
+	ts := reviewRunning(t)
+	_, err := ts.AddFix("PRJ-1", "TCK-4", "RUN-4", NewTicket{Title: "fix", DependsOn: []string{"TCK-4"}})
+	refusal(t, err, "TCK-4 is a review; nothing waits for it")
+	_, err = ts.Create("PRJ-1", NewTicket{Title: "late", Parent: "TCK-1", DependsOn: []string{"TCK-4"}})
+	refusal(t, err, "TCK-4 is a review; nothing waits for it")
 }
 
 func TestHandoverKeepsTheReviewRunning(t *testing.T) {
