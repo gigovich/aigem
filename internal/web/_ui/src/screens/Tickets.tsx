@@ -111,34 +111,52 @@ export function Tickets() {
 
   return (
     <>
+      {/* One toolbar, two shapes. Below sm the rows stack: the heading pairs
+       * with New ticket, then the tabs, the filter and the dispatch controls
+       * take left-aligned rows of their own, the dispatch group wrapping
+       * whole items rather than running off the edge. From sm up the tab
+       * wrapper dissolves (sm:contents) and New ticket returns to the right,
+       * the compact line - the same nodes throughout, so nothing is drawn
+       * twice and the tab order follows the reading order on phones. */}
       <div className="flex flex-none flex-wrap items-center gap-2.5 border-b border-line px-4.5 pt-3.5 pb-3">
         <h1 className="m-0 text-[1.0625rem] font-semibold tracking-[-0.015em]">Tickets</h1>
         {project && (
           <>
-            <SegmentedControl
-              label="Which tickets"
-              value={filter}
-              onChange={setFilter}
-              segments={[
-                { value: 'active', label: 'Active' },
-                { value: 'ready', label: 'Ready' },
-                { value: 'needs', label: 'Needs you' },
-                { value: 'all', label: 'All' },
-              ]}
+            <button
+              type="button"
+              onClick={() => patchNewTicket(true)}
+              className={`${PRIMARY} ml-auto whitespace-nowrap sm:order-last sm:ml-0`}
+            >
+              New ticket
+            </button>
+            <div className="w-full sm:contents">
+              <SegmentedControl
+                label="Which tickets"
+                value={filter}
+                onChange={setFilter}
+                segments={[
+                  { value: 'active', label: 'Active' },
+                  { value: 'ready', label: 'Ready' },
+                  { value: 'needs', label: 'Needs you' },
+                  { value: 'all', label: 'All' },
+                ]}
+              />
+            </div>
+            <FilterInput
+              value={needle}
+              onChange={setNeedle}
+              label="Filter tickets"
+              className="w-full sm:w-auto"
             />
-            <FilterInput value={needle} onChange={setNeedle} label="Filter tickets" />
-            <div className="ml-auto flex items-center gap-2 text-[0.78125rem] text-fg-subtle">
+            <div className="flex flex-wrap items-center gap-2 text-[0.78125rem] text-fg-subtle sm:ml-auto">
               {paused && (
                 <span className="rounded-[0.1875rem] border border-line-strong px-1 text-[0.6875rem]">
                   Paused
                 </span>
               )}
-              {slots > 0 && <span>{`${running} of ${slots} running`}</span>}
+              {slots > 0 && <span className="whitespace-nowrap">{`${running} of ${slots} running`}</span>}
               <DispatchControls id={project} />
             </div>
-            <button type="button" onClick={() => patchNewTicket(true)} className={PRIMARY}>
-              New ticket
-            </button>
           </>
         )}
       </div>
