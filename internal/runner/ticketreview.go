@@ -232,10 +232,15 @@ func (t *TicketRuns) reviewDiff(ctx context.Context, tr *ticketRun, id string) (
 	if err != nil {
 		return "", err
 	}
-	out, err := gitx.CommitDiff(ctx, pl.repo, k.Merged, reviewStat, "-p")
+	stat, err := gitx.CommitDiff(ctx, pl.repo, k.Merged, reviewStat)
 	if err != nil {
 		return "", err
 	}
+	diff, err := gitx.CommitDiff(ctx, pl.repo, k.Merged)
+	if err != nil {
+		return "", err
+	}
+	out := stat + "\n\n" + diff
 	if len(out) > maxReviewDiff {
 		out = strings.ToValidUTF8(out[:maxReviewDiff], "") + "\n… the diff is cut here; read the files themselves."
 	}
