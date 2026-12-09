@@ -158,9 +158,10 @@ type Repository struct {
 // ErrNoProject is returned for an id no project answers to.
 var ErrNoProject = errors.New("web: no such project")
 
-// ErrConflict is returned for an operation the collection's state refuses -
-// forgetting a project while it has an open run. Conflict wraps it with the
-// sentence a person reads, the way Busy does for ErrBusy.
+// ErrConflict is returned for an operation the current state refuses -
+// forgetting a project while it has an open run, or pausing, resuming or
+// deleting a run that is not in the state the operation needs. Conflict wraps
+// it with the sentence a person reads, the way Busy does for ErrBusy.
 var ErrConflict = errors.New("web: the operation conflicts with the current state")
 
 func Conflict(reason string) error { return &conflict{reason: reason} }

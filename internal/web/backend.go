@@ -40,13 +40,23 @@ type RunsBackend interface {
 	OpenRun(ctx context.Context, req NewRun) (Run, error)
 	// Run reports one conversation, or ErrNoRun.
 	Run(ctx context.Context, id string) (Run, error)
-	// RemoveRun ends a conversation's session, if it has one, and deletes the
-	// record, the timeline and the saved conversation. A run that is already
-	// gone is ErrNoRun.
+	// RemoveRun deletes a conversation that is not live: the record, the
+	// timeline and the saved conversation go, and a ticket the run drove is
+	// left blocked. A run that is still live or mid-transition is refused with
+	// a conflict and nothing about it is touched - a stale tab cannot delete
+	// work that has since been resumed. A run that is already gone is ErrNoRun.
 	RemoveRun(ctx context.Context, id string) error
-	// StopRun ends a live run's session and keeps its record and timeline. A run with no
-	// session is ErrRunClosed.
+	// StopRun ends a live run's session for good and keeps its record and
+	// timeline. A run with no session is ErrRunClosed.
 	StopRun(ctx context.Context, id string) error
+	// PauseRun stops a live run and keeps it resumable: the conversation is
+	// saved, the record turns paused, and ResumeRun brings the same run back
+	// under its own id. Pausing something that is not live is a conflict.
+	PauseRun(ctx context.Context, id string) error
+	// ResumeRun brings a paused run back under its own id, with its history,
+	// its ticket link and the tools its owner gives it. Resuming anything but
+	// a paused run is a conflict.
+	ResumeRun(ctx context.Context, id string) error
 	// RunEvents returns the timeline after since, at most limit events, oldest
 	// first. A gap that can no longer be filled is ErrHistoryGone.
 	RunEvents(ctx context.Context, id string, since uint64, limit int) ([]RunEvent, error)

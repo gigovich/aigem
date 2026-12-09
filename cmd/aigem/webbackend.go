@@ -243,9 +243,13 @@ func (b *webBackend) RemoveRun(_ context.Context, id string) error {
 	if err := b.haveRuns(); err != nil {
 		return err
 	}
-	remove := b.runs.Remove
+	// Conditional, the way a person working through a list of runs deletes: a
+	// run that is still live or mid-transition is refused with a conflict
+	// before the ticket is let go, so a stale tab cannot delete work that has
+	// since been resumed.
+	remove := b.runs.RemoveInactive
 	if b.ticketRuns != nil {
-		remove = b.ticketRuns.Remove
+		remove = b.ticketRuns.RemoveInactive
 	}
 	if err := remove(id); err != nil {
 		return webRunError(err)
@@ -264,6 +268,38 @@ func (b *webBackend) StopRun(_ context.Context, id string) error {
 		stop = b.ticketRuns.Stop
 	}
 	return webRunError(stop(id))
+}
+
+// PauseRun stops a live run and keeps it resumable. A run the ticket
+// coordinator drives pauses through it, so the ticket stays the run's and the
+// interrupted turn decides nothing; a chat run pauses in the registry, through
+// the coordinator when there is one, which leaves it exactly as it was.
+func (b *webBackend) PauseRun(_ context.Context, id string) error {
+	if err := b.haveRuns(); err != nil {
+		return err
+	}
+	pause := b.runs.Pause
+	if b.ticketRuns != nil {
+		pause = b.ticketRuns.Pause
+	}
+	return webRunError(pause(id))
+}
+
+// ResumeRun brings a paused run back under its own id. A run the ticket
+// coordinator drives resumes through it - the same ticket, role, worktree and
+// tools, and one new turn that continues the saved work - and a chat run comes
+// back with the project tools it was opened with. Without a coordinator there
+// is nothing driving tickets, so the record alone rebuilds the session.
+func (b *webBackend) ResumeRun(ctx context.Context, id string) error {
+	if err := b.haveRuns(); err != nil {
+		return err
+	}
+	if b.ticketRuns != nil {
+		_, err := b.ticketRuns.Resume(ctx, id)
+		return webRunError(err)
+	}
+	_, err := b.runs.Resume(ctx, id, runner.RunRequest{})
+	return webRunError(err)
 }
 
 func (b *webBackend) RunEvents(_ context.Context, id string, since uint64, limit int) (
@@ -464,6 +500,11 @@ func webRunError(err error) error {
 		return web.ErrHistoryGone
 	case errors.Is(err, runner.ErrNoProject):
 		return web.ErrNoProject
+	case errors.Is(err, runner.ErrRunState):
+		// The registry's own sentence names the run and the state it is in,
+		// which is what tells the person to pause, stop or reload first; the
+		// wrapped sentinel decides the 409.
+		return web.Conflict(err.Error())
 	case errors.Is(err, runner.ErrTooManyRuns):
 		// The sentinel decides the status code and the text says how many are
 		// open, which is what tells the person to delete one rather than to wait.

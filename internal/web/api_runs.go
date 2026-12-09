@@ -86,8 +86,10 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, run)
 }
 
-// handleRemoveRun deletes a conversation: a live one is ended first. What the
-// other tabs learn of it is the run.updated the registry publishes.
+// handleRemoveRun deletes a conversation that is not live. A run that is still
+// live or mid-transition is refused with a conflict and nothing about it is
+// touched, so a stale tab cannot delete work that has since been resumed. What
+// the other tabs learn of a deletion is the run.updated the registry publishes.
 func (s *Server) handleRemoveRun(w http.ResponseWriter, r *http.Request) {
 	b, ok := backendOf[RunsBackend](s, w, "runs")
 	if !ok {
@@ -108,6 +110,35 @@ func (s *Server) handleStopRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := b.StopRun(r.Context(), r.PathValue("id")); err != nil {
 		writeRunError(w, "stopping a run", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePauseRun stops a live run and keeps it resumable: the conversation is
+// saved and the record turns paused, so the same run can be resumed under its
+// own id. Pausing something that is not live is a conflict.
+func (s *Server) handlePauseRun(w http.ResponseWriter, r *http.Request) {
+	b, ok := backendOf[RunsBackend](s, w, "runs")
+	if !ok {
+		return
+	}
+	if err := b.PauseRun(r.Context(), r.PathValue("id")); err != nil {
+		writeRunError(w, "pausing a run", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleResumeRun brings a paused run back under its own id, with its history
+// and its ticket link. Resuming anything but a paused run is a conflict.
+func (s *Server) handleResumeRun(w http.ResponseWriter, r *http.Request) {
+	b, ok := backendOf[RunsBackend](s, w, "runs")
+	if !ok {
+		return
+	}
+	if err := b.ResumeRun(r.Context(), r.PathValue("id")); err != nil {
+		writeRunError(w, "resuming a run", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

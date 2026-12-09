@@ -231,6 +231,11 @@ func TestRemovingAProjectWithAnOpenRunIsAConflict(t *testing.T) {
 	if err := b.RemoveProject(context.Background(), added.ID); !errors.Is(err, web.ErrConflict) {
 		t.Fatalf("remove with an open run = %v, want ErrConflict", err)
 	}
+	// A live run is refused the delete; it settles first, the way the stop and
+	// pause buttons settle it.
+	if err := b.StopRun(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.RemoveRun(context.Background(), run.ID); err != nil {
 		t.Fatal(err)
 	}

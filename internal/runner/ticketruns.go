@@ -494,6 +494,19 @@ func (t *TicketRuns) Remove(run string) error {
 	return t.runs.Remove(run)
 }
 
+// RemoveInactive deletes a run that is not live and not mid-transition, the
+// conditional removal a person working through a list of runs asks for. The
+// registry refuses a live or changing run before the coordinator lets go of
+// anything, so a stale tab pressing delete on a running run gets a conflict
+// with the ticket still attached to the run and its conversation intact.
+func (t *TicketRuns) RemoveInactive(run string) error {
+	if err := t.runs.RemoveInactive(run); err != nil {
+		return err
+	}
+	t.detach(run, "the run was deleted")
+	return nil
+}
+
 // detach lets go of a run's ticket and reports whether the run drove one.
 func (t *TicketRuns) detach(run, reason string) bool {
 	tr := t.release(run)
