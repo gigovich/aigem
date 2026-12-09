@@ -52,7 +52,8 @@ func NewID(now time.Time) string {
 }
 
 // PrecompactMarker sits between a session id and the counter in the name of a
-// pre-compaction backup: <id>.precompact-<n>.json.
+// pre-compaction backup: <id>.precompact-<n>.json, and of a summary it rejected:
+// <id>.precompact-<n>.rejected-<k>.json.
 const PrecompactMarker = ".precompact-"
 
 func dir() (string, error) {

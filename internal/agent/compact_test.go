@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gigovich/aigem/internal/config"
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/tools"
 )
@@ -289,6 +290,14 @@ func TestCompactRetriesMalformedSummaryOnce(t *testing.T) {
 	}
 	if !strings.Contains(ag.Messages()[2].Content, "GOAL: retry ok") {
 		t.Fatalf("retry summary not installed: %+v", ag.Messages()[2])
+	}
+	state, err := config.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(filepath.Join(state, "sessions", "session.precompact-1.rejected-1.json"))
+	if err != nil || !strings.Contains(string(saved), `"summary": "not wrapped"`) {
+		t.Fatalf("the rejected summary should be saved: %s, %v", saved, err)
 	}
 }
 

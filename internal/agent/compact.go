@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gigovich/aigem/internal/config"
@@ -221,7 +222,7 @@ Produce exactly these sections, wrapped in <summary></summary>:
 // message is a RoleUser carrying the <summary> block, ready to insert after the
 // goal.
 func summarize(ctx context.Context, client streamer, temp float64, toSummarize []llm.Message,
-	instructions string, ev Events) (llm.Message, error) {
+	instructions string, reject func(body string, err error), ev Events) (llm.Message, error) {
 	sys := summaryPrompt
 	if instructions = strings.TrimSpace(instructions); instructions != "" {
 		sys += "\n\nUser-requested preservation: " + instructions
@@ -232,26 +233,28 @@ func summarize(ctx context.Context, client streamer, temp float64, toSummarize [
 			renderTranscript(toSummarize) +
 			"\n\nProduce the <summary> now, following the section structure exactly."},
 	}
-	body, err := requestSummary(ctx, client, temp, req)
+	body, err := requestSummary(ctx, client, temp, req, reject)
 	if err == nil {
 		return llm.Message{Role: llm.RoleUser, Content: "[conversation summary]\n" + body}, nil
 	}
 	notice(ev, "compaction summary malformed - retrying once: "+err.Error())
 	req = append(req, llm.Message{Role: llm.RoleUser, Content: "The previous compaction summary was malformed: " + err.Error() + "\n\nRetry once. Output exactly one <summary>...</summary> block with all required section headings and no text outside the tags."})
-	body, err = requestSummary(ctx, client, temp, req)
+	body, err = requestSummary(ctx, client, temp, req, reject)
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("compaction: malformed summary after retry: %w", err)
 	}
 	return llm.Message{Role: llm.RoleUser, Content: "[conversation summary]\n" + body}, nil
 }
 
-func requestSummary(ctx context.Context, client streamer, temp float64, req []llm.Message) (string, error) {
+func requestSummary(ctx context.Context, client streamer, temp float64, req []llm.Message,
+	reject func(body string, err error)) (string, error) {
 	msg, err := client.Stream(ctx, req, nil, temp, func(llm.StreamEvent) {})
 	if err != nil {
 		return "", err
 	}
 	body := strings.TrimSpace(msg.Content)
 	if err := validateSummary(body); err != nil {
+		reject(body, err)
 		return "", err
 	}
 	return body, nil
@@ -324,6 +327,11 @@ func renderTranscript(msgs []llm.Message) string {
 // <state>/sessions/<id>.precompact-<n>.json so detail stays recoverable. A
 // missing session id falls back to "session". Failures are returned, not fatal.
 func backupMessages(sessionID string, n int, msgs []llm.Message) error {
+	return writeBackup(sessionID, strconv.Itoa(n), msgs)
+}
+
+// writeBackup writes v as <state>/sessions/<id>.precompact-<name>.json.
+func writeBackup(sessionID, name string, v any) error {
 	base, err := config.StateDir()
 	if err != nil {
 		return err
@@ -343,12 +351,11 @@ func backupMessages(sessionID string, n int, msgs []llm.Message) error {
 		sessionID == ".." || sessionID == string(filepath.Separator) {
 		sessionID = "session"
 	}
-	data, err := json.MarshalIndent(msgs, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%s%s%d.json", sessionID, session.PrecompactMarker, n)
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, sessionID+session.PrecompactMarker+name+".json")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}
@@ -683,7 +690,15 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 	// The summary reads the old tool output as an eviction leaves it: with none evicted before (a
 	// self-hosted server), all of it would leave the summary itself too little room.
 	read, _ := evictToolResults(toSummarize, cfg.KeepTools, len(toSummarize))
-	summary, err := summarize(ctx, a.client, a.temp, read, instructions, ev)
+	rejected := 0
+	reject := func(body string, err error) {
+		rejected++
+		name := fmt.Sprintf("%d.rejected-%d", seq, rejected)
+		if err := writeBackup(sessionID, name, map[string]string{"error": err.Error(), "summary": body}); err != nil {
+			notice(ev, "could not save the rejected summary: "+err.Error())
+		}
+	}
+	summary, err := summarize(ctx, a.client, a.temp, read, instructions, reject, ev)
 	if err != nil {
 		return "", err
 	}
