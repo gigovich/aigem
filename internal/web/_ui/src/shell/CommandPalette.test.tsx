@@ -1,14 +1,15 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Ticket } from '@/lib/wire'
 import { store } from '@/state/app'
-import { META, mountApp, RUN } from '@/test/harness'
+import { META, mountApp, RUN, setViewport } from '@/test/harness'
 import { filter, ordered, score } from './commands'
 import type { PaletteItem } from './commands'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const item = (label: string, hint = '', group: PaletteItem['group'] = 'Navigate'): PaletteItem => ({
@@ -96,6 +97,107 @@ test('the arrows move the highlight, and Escape closes it', async () => {
   await waitFor(() =>
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument(),
   )
+})
+
+// TCK-52: rows wrap now, so the list overflows, and one arrow step can carry
+// the highlight past the edge of the list - with Enter ready to run a row
+// nobody can see. The arrows must scroll the list just enough to bring the
+// selected row into view, at desktop and phone widths alike, and Enter must
+// run the row the arrows left on screen.
+//
+// jsdom draws nothing, so "past the edge" is not something the document can
+// show. What the page decides is whether a reveal is asked for, and for which
+// row: scrollIntoView is spied on, and the row it is asked to reveal must be
+// the listbox's own selected option.
+test.each([
+  ['desktop', 1440],
+  ['phone', 400],
+])('the arrows reveal the highlighted row at %s width', async (_label, width) => {
+  const revealed: Element[] = []
+  const reveal = vi
+    .spyOn(Element.prototype, 'scrollIntoView')
+    .mockImplementation(function (this: Element) {
+      revealed.push(this)
+    })
+
+  const user = userEvent.setup()
+  await mountApp({
+    runs: [RUN],
+    commands: Array.from({ length: 12 }, (_, i) => ({
+      name: `/cmd-${i}`,
+      description: `Step ${i}`,
+    })),
+  })
+  act(() => setViewport(width))
+
+  await user.keyboard('{Control>}k{/Control}')
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+  const field = within(palette).getByRole('combobox')
+  const list = within(palette).getByRole('listbox', { name: 'Commands' })
+  const footer = palette.lastElementChild
+  const options = () => within(list).queryAllByRole('option')
+  const selected = () => within(list).getByRole('option', { selected: true })
+
+  // A query only the daemon catalogue answers: twelve rows, enough to overflow
+  // the list at either width.
+  await user.keyboard('/cmd-')
+  expect(options()).toHaveLength(12)
+  revealed.length = 0
+
+  // Down the lower edge: every step asks for a reveal of the row it just
+  // selected, and that row is one of the list's own. 'nearest' is the least
+  // that brings it into view - the list never moves when it is already there.
+  for (let step = 1; step <= 8; step++) {
+    await user.keyboard('{ArrowDown}')
+    expect(selected()).toBe(options()[step])
+    expect(revealed.at(-1)).toBe(selected())
+    expect(list.contains(selected())).toBe(true)
+  }
+  expect(reveal).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+
+  // The field kept the focus and the frame around the list never moved: only
+  // the list scrolls.
+  expect(field).toHaveFocus()
+  expect(palette.lastElementChild).toBe(footer)
+
+  // Up the upper edge, and Enter runs the row the arrows left on screen.
+  for (let step = 7; step >= 0; step--) {
+    await user.keyboard('{ArrowUp}')
+    expect(selected()).toBe(options()[step])
+    expect(revealed.at(-1)).toBe(selected())
+  }
+  const label = /\/cmd-\d+/.exec(selected().textContent ?? '')?.[0]
+  expect(label).toBeTruthy()
+  await user.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(`${label} `),
+  )
+})
+
+// A hover moves the highlight without the list moving: the row is under the
+// cursor already, and scrolling there would fight the wheel instead of
+// following it.
+test('hovering a row moves the highlight without scrolling the list', async () => {
+  const reveal = vi.spyOn(Element.prototype, 'scrollIntoView')
+  const user = userEvent.setup()
+  await mountApp({
+    runs: [RUN],
+    commands: Array.from({ length: 12 }, (_, i) => ({
+      name: `/cmd-${i}`,
+      description: `Step ${i}`,
+    })),
+  })
+
+  await user.keyboard('{Control>}k{/Control}')
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+  await user.keyboard('/cmd-')
+  const options = within(palette).queryAllByRole('option')
+  expect(options).toHaveLength(12)
+  expect(reveal).not.toHaveBeenCalled()
+
+  await user.hover(options[6]!)
+  expect(options[6]).toHaveAttribute('aria-selected', 'true')
+  expect(reveal).not.toHaveBeenCalled()
 })
 
 test('says so when nothing matches', async () => {

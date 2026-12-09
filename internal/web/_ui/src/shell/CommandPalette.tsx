@@ -22,11 +22,35 @@ type Props = {
  */
 export function CommandPalette({ matches, query, onQuery, index, onIndex, grouped }: Props) {
   const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const shown = matches[index]
+  // Which row the pointer last lit up, and where the highlight stood at the
+  // previous commit. The reveal effect below reads both to tell a keyboard
+  // step from a hover.
+  const pointed = useRef(-1)
+  const wasIndex = useRef(index)
 
   useEffect(() => {
     input.current?.focus()
   }, [])
+
+  // Rows wrap, so the list overflows, and one arrow step can carry the
+  // highlight past the edge of the list - with Enter ready to run a row
+  // nobody can see. Scroll the least that brings the selected row into view:
+  // 'nearest' leaves the list alone when the row is already fully visible and
+  // measures the row's real box, so a row that grew to three lines is
+  // accounted for without the component measuring anything itself. Focus
+  // never moves - scrollIntoView does not touch it, and the field keeps the
+  // caret where the person left it.
+  useEffect(() => {
+    const previous = wasIndex.current
+    wasIndex.current = index
+    // A hover moved the highlight: the row is under the cursor already, and
+    // scrolling the list there would fight the wheel instead of following it.
+    if (index === previous || index === pointed.current) return
+    const option = list.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+    option?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [index])
 
   // The group headings are worked out before the render rather than by carrying
   // a variable through the map: a closure that mutates as it maps is a render
@@ -82,7 +106,13 @@ export function CommandPalette({ matches, query, onQuery, index, onIndex, groupe
           </span>
         </div>
 
-        <div id="palette-list" role="listbox" aria-label="Commands" className="flex-1 overflow-y-auto p-1.25">
+        <div
+          id="palette-list"
+          ref={list}
+          role="listbox"
+          aria-label="Commands"
+          className="flex-1 overflow-y-auto p-1.25"
+        >
           {withHeaders.map(({ item, header }, i) => {
             // The section heading is pruned from the accessibility tree, so in
             // the grouped list the category would be lost to assistive
@@ -114,7 +144,10 @@ export function CommandPalette({ matches, query, onQuery, index, onIndex, groupe
                   aria-selected={i === index}
                   aria-label={name}
                   onClick={item.run}
-                  onMouseEnter={() => onIndex(i)}
+                  onMouseEnter={() => {
+                    pointed.current = i
+                    onIndex(i)
+                  }}
                   className={`flex items-start gap-2.5 rounded-md px-2.25 py-1.75 hover:bg-s0 ${
                     i === index ? 'bg-s0' : ''
                   }`}
