@@ -1032,6 +1032,22 @@ test('the inspector shows the agent\'s plan as it changes', async () => {
   expect(within(aside).getByText('commit')).toBeInTheDocument()
 })
 
+// The root is a field of its own in the inspector, so a file row that
+// repeated it would push the part that tells same-named files apart behind
+// the ellipsis. The row keeps its directory suffix and drops the base path.
+test('the session inspector shows a touched file from the run root down', async () => {
+  const h = await attached()
+  h.emit({
+    seq: 1,
+    time: '2026-09-08T12:00:01Z',
+    kind: EventKind.FileChanged,
+    path: '/home/dev/aigem/internal/web/_ui/src/screens/Chat.tsx',
+  })
+  const aside = screen.getByRole('complementary', { name: 'Inspector' })
+  const row = await within(aside).findByText('internal/web/_ui/src/screens/Chat.tsx')
+  expect(row.textContent).not.toContain('/home/dev/aigem')
+})
+
 // A pasted screenshot is the ordinary attachment on a phone and a laptop
 // alike; it rides on the same submit as the text.
 test('a pasted image is attached and sent with the message', async () => {

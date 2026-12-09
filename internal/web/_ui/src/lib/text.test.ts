@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { readable, safeHref } from './text'
+import { displayPath, readable, safeHref } from './text'
 
 // A path carrying a bidi override displays as one name and is another. React
 // escapes markup, so this is not about injection - it is about the one screen
@@ -23,6 +23,44 @@ test('covers the invisible characters that matter, not just one', () => {
   for (const ch of ['​', '‎', '‪', '⁦', '﻿']) {
     expect(readable(`a${ch}b`)).not.toContain(ch)
   }
+})
+
+// The root is a field of its own in the inspector, so a row that repeated it
+// pushes the part that tells two same-named files apart behind the ellipsis.
+test('a path inside the run root is shown from the root down', () => {
+  expect(displayPath('/work/TCK-32/src/chat.tsx', '/work/TCK-32')).toBe('src/chat.tsx')
+  expect(displayPath('/work/TCK-32/file', '/work/TCK-32')).toBe('file')
+})
+
+test('a root carrying a trailing slash shortens the same way', () => {
+  expect(displayPath('/work/TCK-32/src/chat.tsx', '/work/TCK-32/')).toBe('src/chat.tsx')
+  expect(displayPath('/work/TCK-32/src/chat.tsx', '/work/TCK-32///')).toBe('src/chat.tsx')
+})
+
+test('the filesystem root shortens every absolute path', () => {
+  expect(displayPath('/etc/hosts', '/')).toBe('etc/hosts')
+  // The root itself is not a file inside it, and stays as it is.
+  expect(displayPath('/', '/')).toBe('/')
+})
+
+// A prefix match would shave the sibling down to `0/file`, which is a name
+// the sibling never had.
+test('a sibling directory is not shortened by a shared prefix', () => {
+  expect(displayPath('/work/TCK-320/file', '/work/TCK-32')).toBe('/work/TCK-320/file')
+})
+
+test('relative, outside and rootless paths are left alone', () => {
+  expect(displayPath('src/chat.tsx', '/work/TCK-32')).toBe('src/chat.tsx')
+  expect(displayPath('/elsewhere/file', '/work/TCK-32')).toBe('/elsewhere/file')
+  expect(displayPath('/work/TCK-32/src/chat.tsx')).toBe('/work/TCK-32/src/chat.tsx')
+  expect(displayPath('/work/TCK-32/src/chat.tsx', undefined)).toBe('/work/TCK-32/src/chat.tsx')
+})
+
+test('the shortened label is still made readable', () => {
+  const shown = displayPath('/work/TCK-32/report‮hs.txt', '/work/TCK-32')
+  expect(shown).not.toContain('‮')
+  expect(shown).toContain('\\u202e')
+  expect(shown).toContain('report')
 })
 
 test('follows only what this page is willing to navigate to', () => {

@@ -3,6 +3,7 @@ import { ago, percent } from '@/lib/format'
 import { readImage, WIRE_LIMIT } from '@/lib/image'
 import type { Attachment } from '@/lib/image'
 import { navigate } from '@/lib/route'
+import { displayPath } from '@/lib/text'
 import { runStatus } from '@/lib/wire'
 import type { Decision, Run, RunOp } from '@/lib/wire'
 import { explain, inProject, setActiveRun, setBanner, useApp } from '@/state/app'
@@ -129,7 +130,7 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
       list: run.files.map((f) => ({
         icon: f.created ? '+' : '~',
         color: f.created ? 'var(--added)' : 'var(--modified)',
-        text: f.path,
+        text: displayPath(f.path, record.root),
       })),
       actions: [
         {
