@@ -75,6 +75,8 @@ export default function App() {
   const [index, setIndex] = useState(0)
   const [newProject, setNewProject] = useState(false)
   const [removing, setRemoving] = useState<string>('')
+  /** The row a pause, resume or delete is in flight for: its buttons rest while it is. */
+  const [mutating, setMutating] = useState<string>('')
 
   useEffect(() => {
     const abort = new AbortController()
@@ -118,12 +120,14 @@ export default function App() {
 
   const removeSession = useCallback(async (id: string) => {
     setRemoving('')
+    setMutating(id)
     try {
       await api.removeRun(id)
     } catch (err) {
       // A 404 means another tab deleted it first, which is the outcome asked for.
       if (!(err instanceof ApiError && err.status === 404)) {
         setBanner(explain(err))
+        setMutating('')
         return
       }
     }
@@ -133,8 +137,35 @@ export default function App() {
     await refresh.runs()
     const open = getRoute()
     if ((open.screen === 'chat' || open.screen === 'run') && open.id === id) replace({ screen: 'chat' })
+    setMutating('')
     flash('Session deleted.')
   }, [])
+
+  /**
+   * One row mutation at a time, for the id it was pressed on. The list is read
+   * back after the answer either way: the buttons follow the run the daemon
+   * says it is now, not the click that asked - and a refusal has to leave the
+   * row showing what the run really is, with its reason on screen.
+   */
+  const mutateRun = useCallback(async (id: string, act: () => Promise<void>) => {
+    setMutating(id)
+    try {
+      await act()
+    } catch (err) {
+      setBanner(explain(err))
+    }
+    await refresh.runs()
+    setMutating('')
+  }, [])
+
+  const pauseSession = useCallback(
+    (id: string) => void mutateRun(id, () => api.pauseRun(id)),
+    [mutateRun],
+  )
+  const resumeSession = useCallback(
+    (id: string) => void mutateRun(id, () => api.resumeRun(id)),
+    [mutateRun],
+  )
 
   const items = useMemo(() => paletteItems(app), [app])
   const matches = useMemo(() => ordered(items, query), [items, query])
@@ -304,6 +335,9 @@ export default function App() {
               conversation={conversation}
               onNew={() => void openSession()}
               onRemove={setRemoving}
+              onPause={pauseSession}
+              onResume={resumeSession}
+              mutating={mutating}
             />
           )}
         </main>
@@ -362,12 +396,19 @@ function Screen({
   conversation,
   onNew,
   onRemove,
+  onPause,
+  onResume,
+  mutating,
 }: {
   route: Route
   runId: string
   conversation: Conversation
   onNew: () => void
   onRemove: (id: string) => void
+  onPause: (id: string) => void
+  onResume: (id: string) => void
+  /** The row a pause, resume or delete is in flight for, if any. */
+  mutating: string
 }) {
   switch (route.screen) {
     case 'chat':
@@ -381,6 +422,9 @@ function Screen({
           selected={route.id}
           onNew={onNew}
           onRemove={onRemove}
+          onPause={onPause}
+          onResume={onResume}
+          mutating={mutating}
         />
       )
     case 'run':

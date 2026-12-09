@@ -32,6 +32,10 @@ type Props = {
   selected?: string
   onNew: () => void
   onRemove: (id: string) => void
+  onPause: (id: string) => void
+  onResume: (id: string) => void
+  /** The row a pause, resume or delete is in flight for, if any. */
+  mutating: string
 }
 
 /**
@@ -42,7 +46,7 @@ type Props = {
  * a later phase a run is a ticket's autonomous execution and a session is the
  * one a person steers; in phase one only the second exists, and this is it.
  */
-export function Chat({ run, runId, state, reason, send, selected, onNew, onRemove }: Props) {
+export function Chat({ run, runId, state, reason, send, selected, onNew, onRemove, onPause, onResume, mutating }: Props) {
   const { runs, models, pendingCommand, opening, phone, project, hasProjects } = useApp((s) => ({
     runs: s.runs,
     phone: s.phone,
@@ -226,6 +230,7 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
                   key={r.id}
                   run={r}
                   active={r.id === runId}
+                  busy={mutating === r.id}
                   // Both: the address bar so the conversation can be linked to,
                   // and the store so it survives a move to a screen that names no
                   // run of its own.
@@ -234,6 +239,8 @@ export function Chat({ run, runId, state, reason, send, selected, onNew, onRemov
                     navigate({ screen: 'chat', id: r.id })
                   }}
                   onRemove={() => onRemove(r.id)}
+                  onPause={() => onPause(r.id)}
+                  onResume={() => onResume(r.id)}
                 />
               ))}
             </ul>
@@ -516,15 +523,29 @@ function Meta({ label, value }: { label: string; value: string }) {
 function SessionRow({
   run,
   active,
+  busy,
   onOpen,
   onRemove,
+  onPause,
+  onResume,
 }: {
   run: Run
   active: boolean
+  /** A pause, resume or delete is in flight for this row: its buttons rest. */
+  busy: boolean
   onOpen: () => void
   onRemove: () => void
+  onPause: () => void
+  onResume: () => void
 }) {
   const status = runStatus(run)
+  // A paused run is not live but is not finished: it keeps its id and its
+  // history, and the daemon will take it back. Everything else that is not
+  // live has ended.
+  const paused = !run.live && run.status === 'paused'
+  const name = run.title || run.id
+  const rowButton =
+    'grid size-5 flex-none place-items-center rounded-[0.25rem] hover:bg-s0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary disabled:opacity-50'
   return (
     <li
       className={`border-l-2 ${active ? 'border-l-primary bg-s0' : 'border-l-transparent'} hover:bg-s0`}
@@ -556,7 +577,12 @@ function SessionRow({
                 wait
               </span>
             )}
-            {!run.live && (
+            {paused && (
+              <span className="flex-none rounded-[0.1875rem] border border-line-strong px-1 font-mono text-[0.625rem] text-fg-subtle">
+                paused
+              </span>
+            )}
+            {!run.live && !paused && (
               <span className="flex-none rounded-[0.1875rem] border border-line-strong px-1 font-mono text-[0.625rem] text-fg-subtle">
                 closed
               </span>
@@ -564,24 +590,59 @@ function SessionRow({
             <span className="min-w-0 truncate">{run.mode}</span>
             <span className="flex-none">{ago(run.updated)}</span>
           </div>
-          <button
-            type="button"
-            onClick={onRemove}
-            aria-label={`Delete ${run.title || run.id}`}
-            title="Delete session"
-            className="grid size-5 flex-none place-items-center rounded-[0.25rem] text-danger hover:bg-s0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              className="size-3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
+          {run.live ? (
+            // A live run can only be paused: the daemon refuses to delete one,
+            // so the trash shows up only once the pause has been confirmed.
+            <button
+              type="button"
+              onClick={onPause}
+              disabled={busy}
+              aria-label={`Pause ${name}`}
+              title="Pause session"
+              className={`${rowButton} text-warning`}
             >
-              <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.75 6.5v4.5M9.25 6.5v4.5" />
-            </svg>
-          </button>
+              <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="currentColor">
+                <rect x="4" y="3.25" width="2.75" height="9.5" rx="0.75" />
+                <rect x="9.25" y="3.25" width="2.75" height="9.5" rx="0.75" />
+              </svg>
+            </button>
+          ) : (
+            <>
+              {paused && (
+                <button
+                  type="button"
+                  onClick={onResume}
+                  disabled={busy}
+                  aria-label={`Resume ${name}`}
+                  title="Resume session"
+                  className={`${rowButton} text-primary`}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="currentColor">
+                    <path d="M5.5 3.5v9l7.5-4.5z" />
+                  </svg>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRemove}
+                disabled={busy}
+                aria-label={`Delete ${name}`}
+                title="Delete session"
+                className={`${rowButton} text-danger`}
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  className="size-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                >
+                  <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.75 6.5v4.5M9.25 6.5v4.5" />
+                </svg>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </li>
