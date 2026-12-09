@@ -167,12 +167,59 @@ func (b *fakeBackend) StopRun(_ context.Context, id string) error {
 	return nil
 }
 
-func (b *fakeBackend) RemoveRun(_ context.Context, id string) error {
+// PauseRun stops a live run and keeps it resumable, the way the registry does:
+// the record turns paused and the session detaches, and only a live run can be
+// paused.
+func (b *fakeBackend) PauseRun(_ context.Context, id string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	fr := b.runs[id]
 	if fr == nil {
+		b.mu.Unlock()
 		return ErrNoRun
+	}
+	if !fr.run.Live {
+		b.mu.Unlock()
+		return Conflict("the run is not live, so there is nothing to pause")
+	}
+	fr.run.Status, fr.run.Live, fr.run.Running = "paused", false, false
+	run := fr.run
+	b.mu.Unlock()
+	b.announce(run)
+	return nil
+}
+
+// ResumeRun brings a paused run back under its own id; anything else is the
+// state conflict the registry reports.
+func (b *fakeBackend) ResumeRun(_ context.Context, id string) error {
+	b.mu.Lock()
+	fr := b.runs[id]
+	if fr == nil {
+		b.mu.Unlock()
+		return ErrNoRun
+	}
+	if fr.run.Status != "paused" {
+		b.mu.Unlock()
+		return Conflict("the run is " + fr.run.Status + ", not paused")
+	}
+	fr.run.Status, fr.run.Live = "open", true
+	run := fr.run
+	b.mu.Unlock()
+	b.announce(run)
+	return nil
+}
+
+func (b *fakeBackend) RemoveRun(_ context.Context, id string) error {
+	b.mu.Lock()
+	fr := b.runs[id]
+	if fr == nil {
+		b.mu.Unlock()
+		return ErrNoRun
+	}
+	if fr.run.Live {
+		// The registry refuses a live or mid-transition run before touching
+		// anything, which is what a stale tab pressing delete meets.
+		b.mu.Unlock()
+		return Conflict("the run is live; stop or pause it before deleting it")
 	}
 	delete(b.runs, id)
 	b.order = slices.DeleteFunc(b.order, func(o string) bool { return o == id })
@@ -184,7 +231,6 @@ func (b *fakeBackend) RemoveRun(_ context.Context, id string) error {
 	run.Status, run.Live, run.Running = "removed", false, false
 	b.mu.Unlock()
 	b.announce(run)
-	b.mu.Lock()
 	return nil
 }
 

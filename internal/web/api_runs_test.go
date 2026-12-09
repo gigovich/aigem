@@ -154,6 +154,8 @@ func TestAnUnknownRunIs404OnEveryRouteThatNamesOne(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/runs/RUN-9"},
 		{http.MethodDelete, "/api/runs/RUN-9"},
+		{http.MethodPost, "/api/runs/RUN-9/pause"},
+		{http.MethodPost, "/api/runs/RUN-9/resume"},
 		{http.MethodGet, "/api/runs/RUN-9/events"},
 		{http.MethodGet, "/api/runs/RUN-9/artifacts"},
 	} {
@@ -164,22 +166,50 @@ func TestAnUnknownRunIs404OnEveryRouteThatNamesOne(t *testing.T) {
 	}
 }
 
-// Deleting a run takes it out of the list. The other tabs learn of it from the
-// run.updated the registry publishes, so the router publishes nothing itself.
-func TestDeletingALiveRunIs204AndDropsItFromTheList(t *testing.T) {
+// The delete a stale tab must not get through: a run that is still live is
+// refused with a conflict, and nothing about it is touched - it stays in the
+// list, still live, with its conversation.
+func TestDeletingALiveRunIsAConflictAndLeavesItAlone(t *testing.T) {
+	srv := newTestServer(t, Config{})
+	opened := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
+
+	res := api(t, srv, http.MethodDelete, "/api/runs/"+opened.ID, "")
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", res.StatusCode)
+	}
+	if body := readBody(t, res); !strings.Contains(body, "live") {
+		t.Errorf("body = %q, want the reason the run is live", body)
+	}
+	got := decode[Run](t, api(t, srv, http.MethodGet, "/api/runs/"+opened.ID, ""))
+	if !got.Live || got.Status != "open" {
+		t.Errorf("run after the refused delete = %+v, want the live run untouched", got)
+	}
+	if runs := decode[[]Run](t, api(t, srv, http.MethodGet, "/api/runs", "")); len(runs) != 1 {
+		t.Errorf("the list holds %d runs after a refused delete, want 1", len(runs))
+	}
+}
+
+// Deleting takes a settled run out of the list. The other tabs learn of it from
+// the run.updated the registry publishes, so the router publishes nothing
+// itself.
+func TestDeletingASettledRunIs204AndDropsItFromTheList(t *testing.T) {
 	srv := newTestServer(t, Config{})
 	c := dialControl(t, srv)
 	hello := c.next()
 	opened := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
 	_ = c.next() // run.updated for the open
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+opened.ID+"/stop", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop = %d, want 204", res.StatusCode)
+	}
+	_ = c.next() // run.updated for the stop
 
 	res := api(t, srv, http.MethodDelete, "/api/runs/"+opened.ID, "")
 	if res.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", res.StatusCode)
 	}
-	if f := c.next(); f.Type != "run.updated" || f.Rev != hello.Rev+2 {
+	if f := c.next(); f.Type != "run.updated" || f.Rev != hello.Rev+3 {
 		t.Errorf("control message = %q at rev %d, want run.updated at %d",
-			f.Type, f.Rev, hello.Rev+2)
+			f.Type, f.Rev, hello.Rev+3)
 	}
 	if runs := decode[[]Run](t, api(t, srv, http.MethodGet, "/api/runs", "")); len(runs) != 0 {
 		t.Errorf("the list holds %d runs after a delete, want 0", len(runs))
@@ -202,6 +232,9 @@ func TestDeletingAClosedRunIs204(t *testing.T) {
 func TestDeletingARunTwiceIs404TheSecondTime(t *testing.T) {
 	srv := newTestServer(t, Config{})
 	opened := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+opened.ID+"/stop", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop = %d, want 204", res.StatusCode)
+	}
 	for i, want := range []int{http.StatusNoContent, http.StatusNotFound} {
 		if res := api(t, srv, http.MethodDelete, "/api/runs/"+opened.ID, ""); res.StatusCode != want {
 			t.Fatalf("delete %d = %d, want %d", i+1, res.StatusCode, want)
@@ -403,6 +436,8 @@ func TestTheRunRoutesRefuseOtherMethods(t *testing.T) {
 	for _, tc := range []struct{ method, path, allow string }{
 		{http.MethodPut, "/api/runs", "GET, HEAD, POST"},
 		{http.MethodPost, "/api/runs/RUN-1", "GET, HEAD, DELETE"},
+		{http.MethodGet, "/api/runs/RUN-1/pause", "POST"},
+		{http.MethodGet, "/api/runs/RUN-1/resume", "POST"},
 		{http.MethodPost, "/api/runs/RUN-1/events", "GET, HEAD"},
 		{http.MethodPost, "/api/runs/RUN-1/artifacts", "GET, HEAD"},
 		{http.MethodPost, "/api/runs/RUN-1/blobs/7", "GET, HEAD"},
@@ -454,6 +489,8 @@ func TestTheRunRoutesNeedACredential(t *testing.T) {
 		{http.MethodPost, "/api/runs"},
 		{http.MethodGet, "/api/runs/RUN-1"},
 		{http.MethodDelete, "/api/runs/RUN-1"},
+		{http.MethodPost, "/api/runs/RUN-1/pause"},
+		{http.MethodPost, "/api/runs/RUN-1/resume"},
 		{http.MethodGet, "/api/runs/RUN-1/events"},
 		{http.MethodGet, "/api/runs/RUN-1/artifacts"},
 		{http.MethodGet, "/api/runs/RUN-1/blobs/7"},
@@ -577,5 +614,86 @@ func TestStoppingARunEndsItsSessionAndKeepsTheRecord(t *testing.T) {
 	res := api(t, srv, http.MethodGet, "/api/runs/"+run.ID+"/stop", "")
 	if res.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("GET stop = %d, want 405", res.StatusCode)
+	}
+}
+
+// Pausing is the pause button: the run keeps its id and its history, turns
+// paused and not live, and the same call brings it back under its own id. The
+// other tabs learn of both from the run.updated the registry publishes.
+func TestPausingAndResumingARunKeepsItUnderItsOwnID(t *testing.T) {
+	srv := newTestServer(t, Config{})
+	c := dialControl(t, srv)
+	hello := c.next()
+	run := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
+	_ = c.next() // run.updated for the open
+
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+run.ID+"/pause", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("pause = %d, want 204", res.StatusCode)
+	}
+	paused := decode[Run](t, api(t, srv, http.MethodGet, "/api/runs/"+run.ID, ""))
+	if paused.ID != run.ID || paused.Live || paused.Status != "paused" {
+		t.Errorf("after pause = %+v, want the same run paused and not live", paused)
+	}
+	if f := c.next(); f.Type != "run.updated" || f.Rev != hello.Rev+2 {
+		t.Errorf("control message = %q at rev %d, want run.updated at %d",
+			f.Type, f.Rev, hello.Rev+2)
+	}
+
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+run.ID+"/resume", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("resume = %d, want 204", res.StatusCode)
+	}
+	back := decode[Run](t, api(t, srv, http.MethodGet, "/api/runs/"+run.ID, ""))
+	if back.ID != run.ID || !back.Live || back.Status != "open" {
+		t.Errorf("after resume = %+v, want the same run live again", back)
+	}
+	if f := c.next(); f.Type != "run.updated" || f.Rev != hello.Rev+3 {
+		t.Errorf("control message = %q at rev %d, want run.updated at %d",
+			f.Type, f.Rev, hello.Rev+3)
+	}
+}
+
+// Pausing something that is not live, and resuming something that is not
+// paused, are the state conflicts a stale tab meets. A closed run is final:
+// neither of the two applies to it, and the run is left exactly as it was.
+func TestPausingAndResumingTheWrongStateIsAConflict(t *testing.T) {
+	srv := newTestServer(t, Config{})
+	closed := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+closed.ID+"/stop", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop = %d, want 204", res.StatusCode)
+	}
+	for _, op := range []string{"pause", "resume"} {
+		res := api(t, srv, http.MethodPost, "/api/runs/"+closed.ID+"/"+op, "")
+		if res.StatusCode != http.StatusConflict {
+			t.Errorf("%s a closed run = %d, want 409", op, res.StatusCode)
+		}
+	}
+	if got := decode[Run](t, api(t, srv, http.MethodGet, "/api/runs/"+closed.ID, "")); got.Live || got.Status != "closed" {
+		t.Errorf("run after the refused pause and resume = %+v, want still closed", got)
+	}
+
+	// A second pause lands on a paused run, which is already paused.
+	live := decode[Run](t, api(t, srv, http.MethodPost, "/api/runs", `{}`))
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+live.ID+"/pause", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("pause = %d, want 204", res.StatusCode)
+	}
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+live.ID+"/pause", ""); res.StatusCode != http.StatusConflict {
+		t.Errorf("second pause = %d, want 409", res.StatusCode)
+	}
+	if got := decode[Run](t, api(t, srv, http.MethodGet, "/api/runs/"+live.ID, "")); got.Live || got.Status != "paused" {
+		t.Errorf("run = %+v, want still paused", got)
+	}
+}
+
+// A paused run is the one the delete button appears for: once the run has
+// settled, deleting it succeeds like deleting any other closed one.
+func TestDeletingAPausedRunIs204(t *testing.T) {
+	b := &fakeBackend{}
+	srv := newTestServer(t, Config{Backend: b})
+	b.seed(Run{ID: "RUN-1", Status: "paused"})
+	if res := api(t, srv, http.MethodDelete, "/api/runs/RUN-1", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+	if res := api(t, srv, http.MethodGet, "/api/runs/RUN-1", ""); res.StatusCode != http.StatusNotFound {
+		t.Errorf("reading a deleted run = %d, want 404", res.StatusCode)
 	}
 }

@@ -751,3 +751,107 @@ func TestTheAdapterResumesFromTheCursorItWasGiven(t *testing.T) {
 		t.Fatal("nothing arrived on the resumed stream")
 	}
 }
+
+// Without a coordinator the registry answers pause, resume and the conditional
+// delete itself: a chat run comes back under its own id, and a live run is
+// refused the delete until it has settled - the stale tab's delete changes
+// nothing about it.
+func TestWithoutACoordinatorTheRegistryAnswersPauseResumeAndDelete(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	runs, _ := testRuns(t)
+	b := newWebBackend(webBackendConfig{version: "test", runs: runs})
+	ctx := context.Background()
+
+	run := openTestRun(t, b)
+	if err := b.RemoveRun(ctx, run.ID); !errors.Is(err, web.ErrConflict) {
+		t.Fatalf("delete of a live run = %v, want a conflict", err)
+	}
+	if got, _ := b.Run(ctx, run.ID); !got.Live {
+		t.Errorf("run after the refused delete = %+v, want still live", got)
+	}
+
+	if err := b.PauseRun(ctx, run.ID); err != nil {
+		t.Fatalf("PauseRun: %v", err)
+	}
+	if got, _ := b.Run(ctx, run.ID); got.Live || got.Status != "paused" {
+		t.Errorf("run after pause = %+v, want paused and not live", got)
+	}
+	if err := b.PauseRun(ctx, run.ID); !errors.Is(err, web.ErrConflict) {
+		t.Errorf("second pause = %v, want a conflict", err)
+	}
+	if err := b.ResumeRun(ctx, run.ID); err != nil {
+		t.Fatalf("ResumeRun: %v", err)
+	}
+	if got, _ := b.Run(ctx, run.ID); !got.Live || got.Status != "open" {
+		t.Errorf("run after resume = %+v, want live and open again", got)
+	}
+
+	// A closed run is final: a resume of it is a conflict, and the delete takes
+	// it once it has settled.
+	if err := b.StopRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ResumeRun(ctx, run.ID); !errors.Is(err, web.ErrConflict) {
+		t.Errorf("resume of a closed run = %v, want a conflict", err)
+	}
+	if err := b.RemoveRun(ctx, run.ID); err != nil {
+		t.Fatalf("RemoveRun: %v", err)
+	}
+	if err := b.RemoveRun(ctx, run.ID); !errors.Is(err, web.ErrNoRun) {
+		t.Errorf("second delete = %v, want ErrNoRun", err)
+	}
+}
+
+// The coordinator is what chooses the handler: a chat run pauses and resumes
+// through it exactly as the registry would, while a run that owns a ticket goes
+// through it too - the pause works, but a resume of a ticket run it does not
+// drive is the conflict that keeps ticket work from coming back without its
+// ticket, and the delete of a live one is refused with the ticket still
+// attached.
+func TestTheCoordinatorChoosesTheHandlerForChatAndTicketRuns(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	projects := testProjects(t, nil)
+	tickets := runner.NewTickets(runner.TicketsConfig{Dir: t.TempDir()})
+	runs, _ := testRuns(t)
+	b := newWebBackend(webBackendConfig{version: "test", runs: runs, projects: projects, tickets: tickets})
+	b.ticketRuns = runner.NewTicketRuns(runner.TicketRunsConfig{
+		Runs: runs, Tickets: tickets, Projects: projects, Finished: b.ticketFinished,
+	})
+	ctx := context.Background()
+
+	chat := openTestRun(t, b)
+	if err := b.PauseRun(ctx, chat.ID); err != nil {
+		t.Fatalf("PauseRun: %v", err)
+	}
+	if got, _ := b.Run(ctx, chat.ID); got.Live || got.Status != "paused" {
+		t.Errorf("chat run after pause = %+v, want paused and not live", got)
+	}
+	if err := b.ResumeRun(ctx, chat.ID); err != nil {
+		t.Fatalf("ResumeRun: %v", err)
+	}
+	if got, _ := b.Run(ctx, chat.ID); !got.Live || got.Status != "open" {
+		t.Errorf("chat run after resume = %+v, want live and open again", got)
+	}
+
+	// A run tied to a ticket, which this coordinator does not drive: the pause
+	// is the registry's, and the resume is the coordinator's refusal.
+	ticketed, err := runs.Create(ctx, runner.RunRequest{
+		Mode: runner.ModeAutonomous, TicketID: "TCK-1", Worktree: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RemoveRun(ctx, ticketed.ID); !errors.Is(err, web.ErrConflict) {
+		t.Errorf("delete of a live ticket run = %v, want a conflict", err)
+	}
+	if err := b.PauseRun(ctx, ticketed.ID); err != nil {
+		t.Fatalf("PauseRun: %v", err)
+	}
+	if err := b.ResumeRun(ctx, ticketed.ID); !errors.Is(err, web.ErrConflict) {
+		t.Errorf("resume of a ticket run the coordinator does not drive = %v, want a conflict", err)
+	}
+	got, _ := b.Run(ctx, ticketed.ID)
+	if got.Live || got.Status != "paused" || got.TicketID != "TCK-1" {
+		t.Errorf("ticket run after the refused resume = %+v, want still paused and linked", got)
+	}
+}

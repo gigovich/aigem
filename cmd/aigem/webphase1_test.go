@@ -144,6 +144,11 @@ func TestActivityPersistsAndRunMutationsAppendExactlyOnce(t *testing.T) {
 	b := newWebBackend(webBackendConfig{version: "test", runs: runs, activity: log,
 		notify: func(kind string, _ any) { published = append(published, kind) }})
 	run := openTestRun(t, b)
+	// A live run is refused the delete; it settles first, the way the stop and
+	// pause buttons settle it.
+	if err := b.StopRun(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.RemoveRun(context.Background(), run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -492,6 +497,10 @@ func TestTwoConcurrentDeletesRecordOneRemoval(t *testing.T) {
 	runs, _ := testRuns(t)
 	b := newWebBackend(webBackendConfig{version: "test", runs: runs, activity: log})
 	run := openTestRun(t, b)
+	// A live run is refused the delete by both tabs; it settles first.
+	if err := b.StopRun(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	var wg sync.WaitGroup
 	errs := make([]error, 2)

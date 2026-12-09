@@ -1012,6 +1012,44 @@ func TestDeletingTheDrivingRunBlocksTheTicket(t *testing.T) {
 	}
 }
 
+// The conditional delete a person working through a list of runs asks for: a
+// live run is refused before the coordinator lets go of anything, so a stale
+// tab pressing delete on a running run leaves the ticket attached to the run
+// still driving it. Once the run has paused, the delete goes through and the
+// ticket is blocked for whoever picks it up next.
+func TestRemoveInactiveRefusesALiveRunAndTakesAPausedOne(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("settled first")
+	f.script.then(hold())
+	v := f.start(id)
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(v.ID); return rv.Running })
+
+	if err := f.tr.RemoveInactive(v.ID); !errors.Is(err, ErrRunState) {
+		t.Fatalf("RemoveInactive on a live run = %v, want a state conflict", err)
+	}
+	got, _ := f.tickets.Get(f.project, id)
+	if got.Status != TicketRunning || !slices.Equal(got.Runs, []string{v.ID}) {
+		t.Fatalf("ticket = %s runs %v, want the live run still driving it", got.Status, got.Runs)
+	}
+	if rv, _ := f.runs.Get(v.ID); !rv.Live {
+		t.Errorf("run after the refused delete = %+v, want still live", rv)
+	}
+
+	if err := f.tr.Pause(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.tr.RemoveInactive(v.ID); err != nil {
+		t.Fatalf("RemoveInactive on a paused run: %v", err)
+	}
+	got, _ = f.tickets.Get(f.project, id)
+	if got.Status != TicketBlocked || len(got.Comments) != 1 || lastComment(got) != "the run was deleted" {
+		t.Fatalf("ticket = %s %v", got.Status, got.Comments)
+	}
+	if _, err := f.runs.Get(v.ID); !errors.Is(err, ErrNoRun) {
+		t.Errorf("run after delete = %v", err)
+	}
+}
+
 func TestRetryMergeWaitsForACleanCheckout(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, gitRepo(t, "main"))

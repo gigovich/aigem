@@ -365,6 +365,11 @@ func TestDeletingARunEndsItsSockets(t *testing.T) {
 	id := openRun(t, srv)
 	c := dialRunSocket(t, srv, id, "")
 
+	// A live run is refused the delete; it settles first, the way the pause and
+	// stop buttons settle it.
+	if res := api(t, srv, http.MethodPost, "/api/runs/"+id+"/stop", ""); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop = %d, want 204", res.StatusCode)
+	}
 	if res := api(t, srv, http.MethodDelete, "/api/runs/"+id, ""); res.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete = %d, want 204", res.StatusCode)
 	}
@@ -494,6 +499,11 @@ func TestAClosingRunEndsItsSocketsWithoutCuttingAFrame(t *testing.T) {
 			}
 		}()
 
+		// A live run is refused the delete; it settles first, the way the pause
+		// and stop buttons settle it.
+		if res := api(t, srv, http.MethodPost, "/api/runs/"+id+"/stop", ""); res.StatusCode != http.StatusNoContent {
+			t.Fatalf("round %d: stop = %d, want 204", round, res.StatusCode)
+		}
 		if res := api(t, srv, http.MethodDelete, "/api/runs/"+id, ""); res.StatusCode != http.StatusNoContent {
 			t.Fatalf("round %d: delete = %d, want 204", round, res.StatusCode)
 		}
