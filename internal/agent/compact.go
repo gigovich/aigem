@@ -257,9 +257,11 @@ func requestSummary(ctx context.Context, client streamer, temp float64, req []ll
 	return body, nil
 }
 
+// requiredSummarySections are matched in any case and markup: deep in a long context a model may
+// write "### Files touched" for "FILES TOUCHED:", and a retry costs minutes on a local one.
 var requiredSummarySections = []string{
-	"GOAL:", "KEY DECISIONS:", "FILES TOUCHED:", "ERRORS & FIXES:",
-	"CURRENT STATE:", "TODO:", "OPEN QUESTIONS:", "NEXT STEP:",
+	"GOAL", "KEY DECISIONS", "FILES TOUCHED", "ERRORS & FIXES",
+	"CURRENT STATE", "TODO", "OPEN QUESTIONS", "NEXT STEP",
 }
 
 func validateSummary(body string) error {
@@ -277,8 +279,9 @@ func validateSummary(body string) error {
 	if strings.Contains(inner, "<summary>") || strings.Contains(inner, "</summary>") {
 		return fmt.Errorf("summary must contain exactly one <summary> block")
 	}
+	upper := strings.ToUpper(inner)
 	for _, section := range requiredSummarySections {
-		if !strings.Contains(inner, section) {
+		if !strings.Contains(upper, section) {
 			return fmt.Errorf("summary missing required section %q", section)
 		}
 	}

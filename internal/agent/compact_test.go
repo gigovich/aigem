@@ -612,3 +612,14 @@ func TestTruncationDropsTheLargestReasoning(t *testing.T) {
 		t.Fatalf("the reasoning should go first: %+v", a.messages[2])
 	}
 }
+
+func TestSummarySectionsMatchInAnyMarkup(t *testing.T) {
+	md := strings.NewReplacer("3. FILES TOUCHED:", "### Files touched", "8. NEXT STEP:", "**Next step**").
+		Replace(validSummary("x"))
+	if err := validateSummary(md); err != nil {
+		t.Fatalf("a summary with markdown headings should pass: %v", err)
+	}
+	if validateSummary(strings.Replace(validSummary("x"), "FILES TOUCHED:", "", 1)) == nil {
+		t.Fatal("a summary without a section must still fail")
+	}
+}
