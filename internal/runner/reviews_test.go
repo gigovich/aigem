@@ -19,7 +19,8 @@ func approvedPlan(t *testing.T) *Tickets {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ts.create("PRJ-1", NewTicket{Title: "b", Parent: goal.ID, DependsOn: []string{a.ID}}, "RUN-1"); err != nil {
+	b := NewTicket{Title: "b", Parent: goal.ID, DependsOn: []string{a.ID}}
+	if _, err := ts.create("PRJ-1", b, "RUN-1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ts.PlanReview("PRJ-1", goal.ID, "RUN-1", "Two steps."); err != nil {
@@ -111,19 +112,10 @@ func TestDeletingASubticketDropsItFromTheReview(t *testing.T) {
 }
 
 func TestUnblockingAReviewResetsItsRounds(t *testing.T) {
-	ts := approvedPlan(t)
-	finishAs(t, ts, "TCK-2", "RUN-2", TicketDone)
-	finishAs(t, ts, "TCK-3", "RUN-3", TicketDone)
+	ts := reviewReady(t)
+	exhaustRounds(t, ts, "PRJ-1", "TCK-4", "RUN-4")
 	if _, err := ts.Start("PRJ-1", "TCK-4", "RUN-4"); err != nil {
 		t.Fatal(err)
-	}
-	for range maxReviewRounds {
-		if _, err := ts.ReviewFixes("PRJ-1", "TCK-4", "RUN-4", "again"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ts.Start("PRJ-1", "TCK-4", "RUN-4"); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if _, err := ts.Finish("PRJ-1", "TCK-4", "RUN-4", TicketBlocked, "cap", false, ""); err != nil {
 		t.Fatal(err)
@@ -136,16 +128,36 @@ func TestUnblockingAReviewResetsItsRounds(t *testing.T) {
 	}
 }
 
-// reviewRunning is an approved plan whose subtickets are done and whose review TCK-4 runs under RUN-4.
-func reviewRunning(t *testing.T) *Tickets {
+// reviewReady is an approved plan whose subtickets are done, so its review TCK-4 is runnable.
+func reviewReady(t *testing.T) *Tickets {
 	t.Helper()
 	ts := approvedPlan(t)
 	finishAs(t, ts, "TCK-2", "RUN-2", TicketDone)
 	finishAs(t, ts, "TCK-3", "RUN-3", TicketDone)
+	return ts
+}
+
+// reviewRunning is reviewReady with the review running under RUN-4.
+func reviewRunning(t *testing.T) *Tickets {
+	t.Helper()
+	ts := reviewReady(t)
 	if _, err := ts.Start("PRJ-1", "TCK-4", "RUN-4"); err != nil {
 		t.Fatal(err)
 	}
 	return ts
+}
+
+// exhaustRounds runs the ready review id through every round of fixes it may ask for under run.
+func exhaustRounds(t *testing.T, ts *Tickets, project, id, run string) {
+	t.Helper()
+	for range maxReviewRounds {
+		if _, err := ts.Start(project, id, run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ts.ReviewFixes(project, id, run, "again"); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestAFixJoinsTheReviewReady(t *testing.T) {
@@ -189,14 +201,10 @@ func TestFixesSendTheReviewBackAndCountTheRound(t *testing.T) {
 }
 
 func TestTheFourthRoundTakesNoFix(t *testing.T) {
-	ts := reviewRunning(t)
-	for range maxReviewRounds {
-		if _, err := ts.ReviewFixes("PRJ-1", "TCK-4", "RUN-4", "again"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ts.Start("PRJ-1", "TCK-4", "RUN-4"); err != nil {
-			t.Fatal(err)
-		}
+	ts := reviewReady(t)
+	exhaustRounds(t, ts, "PRJ-1", "TCK-4", "RUN-4")
+	if _, err := ts.Start("PRJ-1", "TCK-4", "RUN-4"); err != nil {
+		t.Fatal(err)
 	}
 	_, err := ts.AddFix("PRJ-1", "TCK-4", "RUN-4", NewTicket{Title: "more"})
 	refusal(t, err, "TCK-4 has had 3 rounds of fixes; a person decides now")

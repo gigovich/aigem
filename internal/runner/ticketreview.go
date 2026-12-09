@@ -91,15 +91,17 @@ func (t *TicketRuns) decideReview(tr *ticketRun, verdict *reviewVerdict) {
 				func(run string) (TicketView, error) { return t.tickets.Handover(tr.project, tr.ticket, tr.run, run) })
 		}
 		if err != nil {
-			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "the review could not be handed on: "+err.Error(), false)
+			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked,
+				"the review could not be handed on: "+err.Error(), false)
 		}
 		return
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		slog.Warn("a review's round could not be recorded", "ticket", tr.ticket, "err", err)
-		return
+	case v.Status == TicketDone:
+		t.finished(tr.project, v, verdict.summary)
 	}
-	t.finished(tr.project, v, verdict.summary)
 }
 
 // verdicts are the review_done verdicts tr's role may give.
@@ -113,12 +115,15 @@ func verdicts(tr *ticketRun) []string {
 // reviewTools are a review run's tools: it reads tickets and diffs, files fixes and ends its round
 // with review_done.
 func (t *TicketRuns) reviewTools(tr *ticketRun) []tools.Tool {
-	check := func() error {
+	driving := func() (TicketView, error) {
 		v, err := t.tickets.Get(tr.project, tr.ticket)
-		if err != nil {
-			return err
+		if err == nil {
+			_, err = reviewing([]Ticket{v.Ticket}, tr.ticket, tr.run)
 		}
-		_, err = reviewing([]Ticket{v.Ticket}, tr.ticket, tr.run)
+		return v, err
+	}
+	check := func() error {
+		_, err := driving()
 		return err
 	}
 	enum, _ := json.Marshal(verdicts(tr))
@@ -184,7 +189,8 @@ func (t *TicketRuns) reviewTools(tr *ticketRun) []tools.Tool {
 				if err := json.Unmarshal(args, &in); err != nil {
 					return "", err
 				}
-				if err := check(); err != nil {
+				v, err := driving()
+				if err != nil {
 					return "", err
 				}
 				fixes := tr.fixes.Load()
@@ -194,7 +200,7 @@ func (t *TicketRuns) reviewTools(tr *ticketRun) []tools.Tool {
 				case fixes > 0 && in.Verdict != verdictFixes:
 					return "", refuse("you filed %d fixes this round; the verdict is fixes", fixes)
 				case fixes == 0 && in.Verdict == verdictFixes && (tr.reviewer == config.RoleImplementer ||
-					!t.capped(tr)):
+					v.ReviewRound < maxReviewRounds):
 					return "", refuse("file the fixes with create_fix first, or approve")
 				}
 				summary := strings.TrimSpace(in.Summary)
@@ -205,12 +211,6 @@ func (t *TicketRuns) reviewTools(tr *ticketRun) []tools.Tool {
 				return "Recorded. End your turn now.", nil
 			}},
 	)
-}
-
-// capped says whether tr's review may file no more fixes.
-func (t *TicketRuns) capped(tr *ticketRun) bool {
-	v, err := t.tickets.Get(tr.project, tr.ticket)
-	return err == nil && v.ReviewRound >= maxReviewRounds
 }
 
 // reviewDiff is the change a sibling subticket's merge brought, clipped to maxReviewDiff.
@@ -299,21 +299,28 @@ func reviewRule(tr *ticketRun, round int) string {
 	} else {
 		b.WriteString("No more fixes can be filed in this review.\n\n")
 	}
+	capped := round >= maxReviewRounds
 	switch {
+	case tr.reviewer == config.RoleImplementer && capped:
+		b.WriteString("Then call review_done with verdict approve and every problem you found in the summary. " +
+			"You do not close the review: the planner model decides on your report.")
 	case tr.reviewer == config.RoleImplementer:
 		b.WriteString("Then call review_done: approve when nothing must change, or fixes after create_fix. You " +
 			"do not close the review: the planner model decides on your report.")
 	case tr.confirm:
-		b.WriteString("The implementer model reviewed the changes and filed no fixes; its report is above. Check " +
-			"it, then call review_done: approve when nothing must change, or fixes after create_fix.")
+		b.WriteString("The implementer model reviewed the changes and filed no fixes; its report is above. " +
+			"Check it, then call review_done: approve when nothing must change, or fixes.")
 	default:
 		b.WriteString("First decide who reviews. When the changes are small, routine and low-risk, call " +
 			"review_done with verdict delegate and the reason: the implementer model reviews them. Otherwise " +
-			"review them yourself and call review_done: approve when nothing must change, or fixes after " +
-			"create_fix.")
+			"review them yourself and call review_done: approve when nothing must change, or fixes.")
 	}
-	if round >= maxReviewRounds && tr.reviewer == config.RolePlanner {
-		b.WriteString(" Verdict fixes now hands the review to a person.")
+	if tr.reviewer == config.RolePlanner {
+		if capped {
+			b.WriteString(" Verdict fixes now hands the review to a person.")
+		} else {
+			b.WriteString(" Fixes are filed with create_fix first.")
+		}
 	}
 	return b.String()
 }

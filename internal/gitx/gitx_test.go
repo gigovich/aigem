@@ -250,4 +250,16 @@ func TestCommitDiffShowsWhatAMergeBrought(t *testing.T) {
 	if !MergeOf(context.Background(), dir, sha, "side") || MergeOf(context.Background(), dir, sha+"^1", "side") {
 		t.Error("MergeOf does not tell the merge of side from its first parent")
 	}
+	git(t, dir, "checkout", "-q", "-b", "other")
+	write(t, dir, "c.txt", "gamma\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "c")
+	git(t, dir, "checkout", "-q", "main")
+	if _, err := Merge(context.Background(), dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Merge(context.Background(), dir, "side")
+	if err != nil || MergeOf(context.Background(), dir, again, "side") {
+		t.Errorf("merging side again = %s, %v: an up to date merge is not side's", again, err)
+	}
 }

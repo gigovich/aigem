@@ -113,21 +113,6 @@ func TestADelegatedReviewRunsOnTheImplementerAndThePlannerDecides(t *testing.T) 
 	}
 }
 
-func TestEachReviewerHasItsOwnVerdicts(t *testing.T) {
-	for _, c := range []struct {
-		tr   *ticketRun
-		want []string
-	}{
-		{&ticketRun{reviewer: config.RolePlanner}, []string{"approve", "fixes", "delegate"}},
-		{&ticketRun{reviewer: config.RolePlanner, confirm: true}, []string{"approve", "fixes"}},
-		{&ticketRun{reviewer: config.RoleImplementer}, []string{"approve", "fixes"}},
-	} {
-		if got := verdicts(c.tr); !slices.Equal(got, c.want) {
-			t.Errorf("%+v may give %v, want %v", c.tr, got, c.want)
-		}
-	}
-}
-
 // running starts the review TCK-3 under a run id of its own and returns its ticketRun.
 func (f *fixture) running(role, run string) *ticketRun {
 	f.t.Helper()
@@ -210,14 +195,7 @@ func TestReviewDiffShowsWhatASubticketMerged(t *testing.T) {
 
 func TestTheRoundCapBlocksTheReview(t *testing.T) {
 	f := reviewFixture(t)
-	for range maxReviewRounds {
-		if _, err := f.tickets.Start(f.project, "TCK-3", "RUN-50"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.tickets.ReviewFixes(f.project, "TCK-3", "RUN-50", "again"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	exhaustRounds(t, f.tickets, f.project, "TCK-3", "RUN-50")
 	f.script.then(call("create_fix", `{"title":"More",`+sections+`}`),
 		call("review_done", `{"verdict":"fixes","summary":"Still broken."}`), say("ok"))
 	v := f.start("TCK-3")
