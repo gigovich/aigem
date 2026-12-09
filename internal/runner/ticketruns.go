@@ -562,7 +562,7 @@ func (t *TicketRuns) Merge(ctx context.Context, project, id string) (TicketView,
 		tr.gone = true
 		tr.mu.Unlock()
 	}
-	t.complete(project, id, pl, merged(pl, sha), run)
+	t.complete(project, id, pl, merged(pl, sha), run, sha)
 	return t.tickets.Get(project, id)
 }
 
@@ -756,7 +756,7 @@ func (t *TicketRuns) deliver(tr *ticketRun, title, summary string) {
 	}
 	tr.gone = true
 	t.release(tr.run)
-	t.complete(tr.project, tr.ticket, pl, summary+"\n\n"+merged(pl, sha), tr.run)
+	t.complete(tr.project, tr.ticket, pl, summary+"\n\n"+merged(pl, sha), tr.run, sha)
 }
 
 // merge brings the ticket's branch into main in the repository's own checkout, one merge per
@@ -809,18 +809,22 @@ func (t *TicketRuns) merge(ctx context.Context, pl ticketPlace, still func() boo
 
 // complete records a merged ticket: the run ends, the worktree goes unless a person's turn
 // left changes in it, the branch stays.
-func (t *TicketRuns) complete(project, id string, pl ticketPlace, comment, run string) {
+func (t *TicketRuns) complete(project, id string, pl ticketPlace, comment, run, sha string) {
 	if err := t.runs.Stop(run); err != nil && !errors.Is(err, ErrRunClosed) && !errors.Is(err, ErrNoRun) {
 		slog.Warn("a merged ticket's run could not be stopped", "run", run, "err", err)
 	}
 	if err := gitx.WorktreeRemove(context.Background(), pl.repo, pl.worktree, false); err != nil {
 		comment += fmt.Sprintf("\n\nThe worktree was kept at %s: %v", pl.worktree, err)
 	}
-	t.finish(project, id, run, TicketDone, comment, false)
+	t.finishMerged(project, id, run, TicketDone, comment, false, sha)
 }
 
 func (t *TicketRuns) finish(project, id, run, status, comment string, mergePending bool) {
-	v, err := t.tickets.Finish(project, id, run, status, comment, mergePending)
+	t.finishMerged(project, id, run, status, comment, mergePending, "")
+}
+
+func (t *TicketRuns) finishMerged(project, id, run, status, comment string, mergePending bool, sha string) {
+	v, err := t.tickets.Finish(project, id, run, status, comment, mergePending, sha)
 	if err != nil {
 		slog.Warn("a ticket run's outcome could not be recorded", "ticket", id, "err", err)
 		return

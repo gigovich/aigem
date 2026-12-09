@@ -288,6 +288,9 @@ func TestADoneTicketIsCommittedCheckedAndMergedIntoMain(t *testing.T) {
 	if runGit(t, f.repo, "show", "aigem/"+id+":notes.txt") != "notes" {
 		t.Error("the agent's file is not on the ticket's branch")
 	}
+	if got.Merged != runGit(t, f.repo, "rev-parse", "main") {
+		t.Errorf("merged = %q, want main's head", got.Merged)
+	}
 	if parents := strings.Fields(runGit(t, f.repo, "log", "-1", "--format=%P")); len(parents) != 2 {
 		t.Errorf("main's head has parents %v, want a merge commit", parents)
 	}
@@ -847,7 +850,7 @@ func TestResumeRefusesATicketThePausedRunNoLongerDrives(t *testing.T) {
 	}
 	// The ticket is finished while the run is paused - by a recovery or another
 	// coordinator, the ways a ticket leaves its paused run.
-	if _, err := f.tickets.Finish(f.project, id, v.ID, TicketDone, "done under the pause", false); err != nil {
+	if _, err := f.tickets.Finish(f.project, id, v.ID, TicketDone, "done under the pause", false, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1182,7 +1185,7 @@ func TestATicketThatLeftRunningDuringTheCheckIsNotMerged(t *testing.T) {
 		return strings.HasPrefix(string(out), "aigem: ")
 	})
 
-	if _, err := f.tickets.Finish(f.project, id, v.ID, TicketBlocked, "a person took it", false); err != nil {
+	if _, err := f.tickets.Finish(f.project, id, v.ID, TicketBlocked, "a person took it", false, ""); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Dir(release), "release", "")

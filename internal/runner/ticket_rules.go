@@ -61,6 +61,11 @@ type Ticket struct {
 	// they existed reads back with both off; a subticket always keeps both off.
 	AutoPlan    bool `json:"autoPlan"`
 	AutoApprove bool `json:"autoApprove"`
+	// Review marks the subticket an approved plan gets to review the work of the others.
+	Review      bool `json:"review,omitempty"`
+	ReviewRound int  `json:"reviewRound,omitempty"`
+	// Merged is the merge commit that brought a done ticket's branch into main.
+	Merged string `json:"merged,omitempty"`
 }
 
 // TicketTable is one project's saved tickets. Next survives a delete, so an id never comes back.
@@ -215,12 +220,19 @@ func ticketView(rows []Ticket, t Ticket) TicketView {
 		return v
 	}
 	for _, d := range waitsOn(rows, t) {
-		if i := findTicket(rows, d); i < 0 || rows[i].Status != TicketDone {
+		i := findTicket(rows, d)
+		finished := i >= 0 && (rows[i].Status == TicketDone || t.Review && rows[i].Status == TicketClosed)
+		if !finished {
 			return v
 		}
 	}
 	v.Runnable = true
 	return v
+}
+
+// reviewOf is the index of parent's review subticket, or -1.
+func reviewOf(rows []Ticket, parent string) int {
+	return slices.IndexFunc(rows, func(t Ticket) bool { return t.Review && t.Parent == parent })
 }
 
 // isDraft says whether t is a subticket of a plan in progress or in review.

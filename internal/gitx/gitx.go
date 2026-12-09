@@ -148,6 +148,16 @@ func Merge(ctx context.Context, dir, branch string) (string, error) {
 	return run(ctx, dir, "rev-parse", "HEAD")
 }
 
+// CommitDiff is what commit sha changed against its first parent: for a merge commit, what the
+// merged branch brought. With stat it is the summary of changed files.
+func CommitDiff(ctx context.Context, dir, sha string, stat bool) (string, error) {
+	args := []string{"diff", sha + "^1", sha}
+	if stat {
+		args = append(args, "--stat")
+	}
+	return run(ctx, dir, args...)
+}
+
 func MergeAbort(ctx context.Context, dir string) error {
 	_, err := run(ctx, dir, "merge", "--abort")
 	return err

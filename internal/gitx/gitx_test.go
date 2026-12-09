@@ -223,3 +223,28 @@ func TestInitLeavesAMainBranch(t *testing.T) {
 		t.Errorf("main branch = %q, want main", got)
 	}
 }
+
+func TestCommitDiffShowsWhatAMergeBrought(t *testing.T) {
+	dir := repo(t, "main")
+	git(t, dir, "checkout", "-q", "-b", "side")
+	write(t, dir, "a.txt", "alpha\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "a")
+	write(t, dir, "b.txt", "beta\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "b")
+	git(t, dir, "checkout", "-q", "main")
+	sha, err := Merge(context.Background(), dir, "side")
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, err := CommitDiff(context.Background(), dir, sha, false)
+	if err != nil || !strings.Contains(diff, "+alpha") || !strings.Contains(diff, "+beta") {
+		t.Errorf("diff = %q, %v", diff, err)
+	}
+	stat, err := CommitDiff(context.Background(), dir, sha, true)
+	if err != nil || !strings.Contains(stat, "a.txt") || !strings.Contains(stat, "b.txt") ||
+		strings.Contains(stat, "+alpha") {
+		t.Errorf("stat = %q, %v", stat, err)
+	}
+}

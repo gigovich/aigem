@@ -160,7 +160,12 @@ func (t *Tickets) create(project string, n NewTicket, run string) (TicketView, e
 			return nil, err
 		}
 		tab.Tickets[len(tab.Tickets)-1].DependsOn = deps
-		return []string{tk.ID}, nil
+		touched := []string{tk.ID}
+		if r := reviewOf(tab.Tickets, n.Parent); r >= 0 {
+			joinReview(&tab.Tickets[r], tk.ID, now)
+			touched = append(touched, tab.Tickets[r].ID)
+		}
+		return touched, nil
 	})
 	if err != nil {
 		return TicketView{}, err
@@ -223,6 +228,9 @@ func (t *Tickets) update(project, id string, p TicketPatch, run string) (TicketV
 			}
 			if err := personMove(tk.Status, *p.Status); err != nil {
 				return nil, err
+			}
+			if tk.Review && tk.Status == TicketBlocked && *p.Status == TicketReady {
+				tk.ReviewRound = 0
 			}
 			tk.Status = *p.Status
 			changed = true
@@ -405,6 +413,14 @@ func (t *Tickets) Approve(project, id string) (TicketView, error) {
 		if len(touched) == 1 {
 			return nil, refuse("%s's plan has no subtickets; revise or reject it", id)
 		}
+		tab.Next++
+		review := Ticket{
+			ID: ticketIDPrefix + strconv.Itoa(tab.Next), Title: "Review: " + tab.Tickets[i].Title, Body: reviewBody,
+			Status: TicketReady, Parent: id, DependsOn: touched[1:], By: "aigem", Created: now, Updated: now,
+			Review: true,
+		}
+		tab.Tickets = append(tab.Tickets, review)
+		touched = append(touched, review.ID)
 		tab.Tickets[i].Status, tab.Tickets[i].Updated = derive(subtickets(tab.Tickets, id)), now
 		return touched, nil
 	})
@@ -470,7 +486,9 @@ func (t *Tickets) Revise(project, id, run, feedback string) (TicketView, error) 
 
 // Finish records how a run left a ticket: done, or blocked with the reason as a comment.
 // Only the ticket's last run may do it.
-func (t *Tickets) Finish(project, id, run, status, comment string, mergePending bool) (TicketView, error) {
+func (t *Tickets) Finish(
+	project, id, run, status, comment string, mergePending bool, merged string,
+) (TicketView, error) {
 	if status != TicketDone && status != TicketBlocked {
 		return TicketView{}, refuse("a run cannot leave a ticket %s", status)
 	}
@@ -489,6 +507,9 @@ func (t *Tickets) Finish(project, id, run, status, comment string, mergePending 
 		}
 		now := t.now()
 		tk.Status, tk.MergePending, tk.Updated = status, mergePending && status == TicketBlocked, now
+		if merged != "" && status == TicketDone {
+			tk.Merged = merged
+		}
 		if comment != "" {
 			tk.Comments = append(tk.Comments, Comment{At: now, By: "aigem", Text: comment})
 		}
@@ -545,8 +566,13 @@ func (t *Tickets) remove(project, id, run string) error {
 		if len(subtickets(tab.Tickets, id)) > 0 {
 			return nil, refuse("%s has subtickets; close it instead", id)
 		}
-		for _, other := range tab.Tickets {
-			if slices.Contains(other.DependsOn, id) {
+		for k, other := range tab.Tickets {
+			switch {
+			case !slices.Contains(other.DependsOn, id):
+			case other.Review:
+				tab.Tickets[k].DependsOn = slices.DeleteFunc(slices.Clone(other.DependsOn),
+					func(d string) bool { return d == id })
+			default:
 				return nil, refuse("%s waits for %s; close it instead", other.ID, id)
 			}
 		}
