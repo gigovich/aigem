@@ -298,6 +298,28 @@ test('adding a dependency that makes a cycle shows the daemon sentence', async (
   expect(await screen.findByRole('alert')).toHaveTextContent('makes a cycle')
 })
 
+// TCK-43: on a phone the ticket is one full-width column - header, tabs,
+// description, then the metadata below it - and the very same nodes form the
+// desktop side-by-side layout. So every control is drawn exactly once and the
+// reading order puts the content before the metadata at any viewport. This
+// pins that order and the single dependency picker; pixel alignment is a
+// person's check, not the DOM's.
+test('the tab switcher and description precede the metadata, with one dependency picker', async () => {
+  await openTask('TCK-9', [
+    ticket('TCK-8', { title: 'Parent ticket' }),
+    ticket('TCK-9', { title: 'Sub with a description', parent: 'TCK-8', body: 'Read this full width.' }),
+  ])
+  const tabs = screen.getByRole('radiogroup', { name: 'What to show' })
+  const description = screen.getByText('Read this full width.')
+  const pickers = screen.getAllByLabelText('Add dependency')
+  expect(pickers).toHaveLength(1)
+  const metadata = pickers[0]!.closest('aside')!
+  const precedes = (a: Element, b: Element) =>
+    !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(precedes(tabs, metadata)).toBe(true)
+  expect(precedes(description, metadata)).toBe(true)
+})
+
 test('a parent page lists its subtickets and has no status buttons', async () => {
   await openTask('TCK-1', PLAN)
   expect(screen.getByText('1/2 done')).toBeInTheDocument()

@@ -228,286 +228,293 @@ export function Task({ id = '' }: { id?: string }) {
 
   return (
     <>
-      <div className="flex-none border-b border-line px-4.5 pt-3.5 pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Back
-            label={t.parent || 'Tickets'}
-            to={t.parent ? { screen: 'task', id: t.parent } : { screen: 'tickets' }}
-          />
-          <span className="font-mono text-[0.8125rem] text-fg-subtle">{t.id}</span>
-          <h1 className="m-0 text-[1rem] font-semibold">{t.title}</h1>
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-0.5 text-[0.75rem]">
-            <span className="text-fg-subtle">Status:</span>
-            <TicketStatusLabel ticket={t} />
-          </span>
-          {waits.length > 0 && (
-            <span className="text-[0.75rem] text-attention">⧗ waits for {waits.join(', ')}</span>
-          )}
-          <div role="group" aria-label="Ticket actions" className="ml-auto flex flex-wrap gap-1.5">
-            {!t.parent && !isParent && t.status === 'open' && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(() => api.planTicket(project, t.id))}
-                className={BUTTON}
-              >
-                Plan
-              </button>
+      {/* One DOM, two shapes. Below lg the whole ticket - header, tabs, content,
+       * metadata - is one full-width column in one vertical scroller, so the
+       * description gets the phone's width and even a tall header scrolls away;
+       * the panes keep their natural height and are never shrunk to fit. From lg
+       * up the same nodes form the desktop layout: a fixed header over two
+       * independently scrolling panes with the metadata in a left-divided side
+       * column. The nodes are the same throughout, so every control is drawn
+       * exactly once and the tab order follows the reading order on phones. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
+        <div className="flex-none border-b border-line px-4.5 pt-3.5 pb-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Back
+              label={t.parent || 'Tickets'}
+              to={t.parent ? { screen: 'task', id: t.parent } : { screen: 'tickets' }}
+            />
+            <span className="font-mono text-[0.8125rem] text-fg-subtle">{t.id}</span>
+            <h1 className="m-0 min-w-0 break-words text-[1rem] font-semibold">{t.title}</h1>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-0.5 text-[0.75rem]">
+              <span className="text-fg-subtle">Status:</span>
+              <TicketStatusLabel ticket={t} />
+            </span>
+            {waits.length > 0 && (
+              <span className="text-[0.75rem] text-attention">⧗ waits for {waits.join(', ')}</span>
             )}
-            {t.runnable && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(() => api.runTicket(project, t.id))}
-                className={BUTTON}
-              >
-                Run
-              </button>
-            )}
-            {lastRun && lastLive && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(() => api.stopRun(lastRun))}
-                className={BUTTON}
-              >
-                Stop
-              </button>
-            )}
-            {t.status === 'review' && (
-              <>
+            <div role="group" aria-label="Ticket actions" className="ml-auto flex flex-wrap gap-1.5">
+              {!t.parent && !isParent && t.status === 'open' && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void act(() => api.approveTicket(project, t.id))}
+                  onClick={() => void act(() => api.planTicket(project, t.id))}
                   className={BUTTON}
                 >
-                  Approve
+                  Plan
                 </button>
-                {(['reject', 'revise'] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-expanded={asking === k}
-                    onClick={() => setAsking(asking === k ? '' : k)}
-                    className={BUTTON}
-                  >
-                    {k === 'reject' ? 'Reject' : 'Revise'}
-                  </button>
-                ))}
-              </>
-            )}
-            {!isParent && t.status === 'blocked' && t.mergePending && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(() => api.mergeTicket(project, t.id))}
-                className={BUTTON}
-              >
-                Retry merge
-              </button>
-            )}
-            {!isParent &&
-              !draft &&
-              personMoves(t.status).map((to) => (
-                <button key={to} type="button" onClick={() => void change({ status: to })} className={BUTTON}>
-                  {MOVE_LABEL[to]}
-                </button>
-              ))}
-          </div>
-        </div>
-        <div className="mt-1.5 font-mono text-[0.71875rem] text-fg-subtle">
-          {t.repo || name} · created by {t.by || 'you'}
-          {t.created && ` · created ${ago(t.created)}`}
-          {t.updated && ` · updated ${ago(t.updated)}`}
-        </div>
-        {error && (
-          <p role="alert" className="m-0 mt-1.5 text-[0.78125rem] text-attention">
-            {error}
-          </p>
-        )}
-        {asking && t.status === 'review' && (
-          <PlanAnswer
-            key={asking}
-            kind={asking}
-            busy={busy}
-            onCancel={() => setAsking('')}
-            onSend={(text) =>
-              void act(async () => {
-                await (asking === 'reject'
-                  ? api.rejectTicket(project, t.id, text)
-                  : api.reviseTicket(project, t.id, text))
-                setAsking('')
-              })
-            }
-          />
-        )}
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-4.5 py-2.5">
-          {t.status === 'blocked' && (
-            <Blocked
-              ticket={t}
-              kids={tickets.filter((k) => k.parent === t.id && (k.status === 'blocked' || k.status === 'closed'))}
-              waits={waits}
-              live={lastLive}
-              canRetry={!isParent && (!draft || !!t.mergePending)}
-            />
-          )}
-          {t.status === 'review' && (
-            <section
-              aria-label="Next step"
-              className={NEXT_STEP}
-            >
-              <div className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Next step</div>
-              <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">Your review is needed</h2>
-              <p className="m-0 mt-1 text-fg-muted">Review the proposed subtickets, then approve, request changes, or reject the plan.</p>
-            </section>
-          )}
-          <SegmentedControl
-            label="What to show"
-            value={tab}
-            onChange={setTab}
-            segments={[
-              { value: 'overview', label: 'Overview' },
-              { value: 'discussion', label: `Discussion ${t.comments.length}` },
-              { value: 'runs', label: `Runs ${t.runs.length}` },
-            ]}
-          />
-          {tab === 'overview' && (
-            <div className="mt-3">
-              {t.body ? <Markdown source={t.body} /> : (t.attachments?.length ?? 0) === 0 && (
-                <p className="text-fg-subtle">No description.</p>
               )}
-              <Attachments project={project} ticket={t} />
-              {!t.parent && (
-                <div className="mt-4">
-                  <div className="mb-1.5 flex items-center gap-2">
-                    <span className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Subtickets</span>
-                    {isParent && (
-                      <span className="text-[0.75rem] text-fg-subtle">
-                        {t.progress?.done ?? 0}/{t.progress?.total ?? kids.length} done
-                      </span>
-                    )}
-                    {t.status !== 'planning' && (
-                      <button type="button" onClick={() => setAdding(true)} className={`ml-auto ${BUTTON}`}>
-                        Add subticket
-                      </button>
-                    )}
-                  </div>
-                  {kids.map((k) => (
-                    <button
-                      key={k.id}
-                      type="button"
-                      onClick={() => navigate({ screen: 'task', id: k.id })}
-                      className="flex w-full items-center gap-2.5 border-b border-line py-1.5 text-left hover:bg-s0"
-                    >
-                      <span className="font-mono text-[0.75rem] text-fg-subtle">{k.id}</span>
-                      <span className="flex-1 truncate">{k.title}</span>
-                      {(t.status === 'planning' || t.status === 'review') && (
-                        <span className="rounded-[0.1875rem] border border-line-strong px-1 text-[0.6875rem] text-fg-subtle">
-                          Draft
-                        </span>
-                      )}
-                      <TicketStatusLabel ticket={k} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          {tab === 'discussion' && <Discussion project={project} ticket={t} />}
-          {tab === 'runs' && <TicketRuns ids={t.runs} />}
-        </div>
-
-        <aside
-          className="flex-none overflow-y-auto border-l border-line bg-shell px-3.5 py-3 text-[0.75rem]"
-          style={{ width: 'var(--panel)' }}
-        >
-          {t.parent && (
-            <Section title="Parent">
-              <TicketLink id={t.parent} all={tickets} />
-              {parent?.progress && (
-                <div className="mt-0.5 text-fg-subtle">
-                  {parent.progress.done} of {parent.progress.total} done
-                </div>
-              )}
-            </Section>
-          )}
-          {isParent && (
-            <Section title="Progress">
-              {t.progress?.done ?? 0} of {t.progress?.total ?? kids.length} done
-            </Section>
-          )}
-          <Section title="Prerequisites">
-            {t.dependsOn.map((d) => (
-              <div key={d} className="flex items-center gap-2 py-0.5">
-                <TicketLink id={d} all={tickets} prerequisite />
+              {t.runnable && (
                 <button
                   type="button"
-                  aria-label={`Stop waiting for ${d}`}
-                  title="Remove dependency"
-                  onClick={() => void change({ dependsOn: t.dependsOn.filter((x) => x !== d) })}
-                  className="ml-auto text-fg-subtle hover:text-danger"
+                  disabled={busy}
+                  onClick={() => void act(() => api.runTicket(project, t.id))}
+                  className={BUTTON}
                 >
-                  ×
+                  Run
                 </button>
-              </div>
-            ))}
-            <label className="mt-1 flex flex-col gap-1 text-fg-subtle">
-              Add dependency
-              <select
-                value=""
-                onChange={(e) => e.target.value && void change({ dependsOn: [...t.dependsOn, e.target.value] })}
-                className="rounded-md border border-line bg-bg px-1.5 py-0.5 text-fg"
-              >
-                <option value="">choose a ticket…</option>
-                {tickets
-                  .filter(
-                    (x) =>
-                      x.id !== t.id &&
-                      x.id !== t.parent &&
-                      x.parent !== t.id &&
-                      x.status !== 'done' &&
-                      !t.dependsOn.includes(x.id),
-                  )
-                  .map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.id} {x.title}
-                    </option>
+              )}
+              {lastRun && lastLive && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(() => api.stopRun(lastRun))}
+                  className={BUTTON}
+                >
+                  Stop
+                </button>
+              )}
+              {t.status === 'review' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void act(() => api.approveTicket(project, t.id))}
+                    className={BUTTON}
+                  >
+                    Approve
+                  </button>
+                  {(['reject', 'revise'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-expanded={asking === k}
+                      onClick={() => setAsking(asking === k ? '' : k)}
+                      className={BUTTON}
+                    >
+                      {k === 'reject' ? 'Reject' : 'Revise'}
+                    </button>
                   ))}
-              </select>
-            </label>
-          </Section>
-          <Section title="Blocks">
-            {blocks(t, tickets).map((b) => (
-              <div key={b.id} className="py-0.5">
-                <TicketLink id={b.id} all={tickets} />
-              </div>
-            ))}
-          </Section>
-          <Section title="Automation">
-            <label className="flex items-start gap-2 text-fg-muted">
-              <input
-                type="checkbox"
-                checked={!!t.autoApprove}
-                disabled={busy || !t.autoPlan}
-                onChange={(e) => void change({ autoApprove: e.target.checked })}
-                className="mt-0.5"
+                </>
+              )}
+              {!isParent && t.status === 'blocked' && t.mergePending && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(() => api.mergeTicket(project, t.id))}
+                  className={BUTTON}
+                >
+                  Retry merge
+                </button>
+              )}
+              {!isParent &&
+                !draft &&
+                personMoves(t.status).map((to) => (
+                  <button key={to} type="button" onClick={() => void change({ status: to })} className={BUTTON}>
+                    {MOVE_LABEL[to]}
+                  </button>
+                ))}
+            </div>
+          </div>
+          <div className="mt-1.5 font-mono text-[0.71875rem] text-fg-subtle">
+            {t.repo || name} · created by {t.by || 'you'}
+            {t.created && ` · created ${ago(t.created)}`}
+            {t.updated && ` · updated ${ago(t.updated)}`}
+          </div>
+          {error && (
+            <p role="alert" className="m-0 mt-1.5 text-[0.78125rem] text-attention">
+              {error}
+            </p>
+          )}
+          {asking && t.status === 'review' && (
+            <PlanAnswer
+              key={asking}
+              kind={asking}
+              busy={busy}
+              onCancel={() => setAsking('')}
+              onSend={(text) =>
+                void act(async () => {
+                  await (asking === 'reject'
+                    ? api.rejectTicket(project, t.id, text)
+                    : api.reviseTicket(project, t.id, text))
+                  setAsking('')
+                })
+              }
+            />
+          )}
+        </div>
+
+        <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
+          <div className="flex min-w-0 flex-col px-4.5 py-2.5 lg:flex-1 lg:overflow-y-auto">
+            {t.status === 'blocked' && (
+              <Blocked
+                ticket={t}
+                kids={tickets.filter((k) => k.parent === t.id && (k.status === 'blocked' || k.status === 'closed'))}
+                waits={waits}
+                live={lastLive}
+                canRetry={!isParent && (!draft || !!t.mergePending)}
               />
-              <span>
-                Auto-approve
-                <span className="block text-[0.6875rem] text-fg-subtle">
-                  {t.autoPlan
-                    ? 'An approved plan sends its subtickets to execution.'
-                    : 'Needs auto-plan, which this ticket does not have.'}
+            )}
+            {t.status === 'review' && (
+              <section
+                aria-label="Next step"
+                className={NEXT_STEP}
+              >
+                <div className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Next step</div>
+                <h2 className="m-0 mt-0.5 text-[0.875rem] font-semibold text-fg">Your review is needed</h2>
+                <p className="m-0 mt-1 text-fg-muted">Review the proposed subtickets, then approve, request changes, or reject the plan.</p>
+              </section>
+            )}
+            <SegmentedControl
+              label="What to show"
+              value={tab}
+              onChange={setTab}
+              segments={[
+                { value: 'overview', label: 'Overview' },
+                { value: 'discussion', label: `Discussion ${t.comments.length}` },
+                { value: 'runs', label: `Runs ${t.runs.length}` },
+              ]}
+            />
+            {tab === 'overview' && (
+              <div className="mt-3">
+                {t.body ? <Markdown source={t.body} /> : (t.attachments?.length ?? 0) === 0 && (
+                  <p className="text-fg-subtle">No description.</p>
+                )}
+                <Attachments project={project} ticket={t} />
+                {!t.parent && (
+                  <div className="mt-4">
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <span className="text-[0.6875rem] tracking-[.07em] text-fg-subtle uppercase">Subtickets</span>
+                      {isParent && (
+                        <span className="text-[0.75rem] text-fg-subtle">
+                          {t.progress?.done ?? 0}/{t.progress?.total ?? kids.length} done
+                        </span>
+                      )}
+                      {t.status !== 'planning' && (
+                        <button type="button" onClick={() => setAdding(true)} className={`ml-auto ${BUTTON}`}>
+                          Add subticket
+                        </button>
+                      )}
+                    </div>
+                    {kids.map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        onClick={() => navigate({ screen: 'task', id: k.id })}
+                        className="flex w-full items-center gap-2.5 border-b border-line py-1.5 text-left hover:bg-s0"
+                      >
+                        <span className="font-mono text-[0.75rem] text-fg-subtle">{k.id}</span>
+                        <span className="flex-1 truncate">{k.title}</span>
+                        {(t.status === 'planning' || t.status === 'review') && (
+                          <span className="rounded-[0.1875rem] border border-line-strong px-1 text-[0.6875rem] text-fg-subtle">
+                            Draft
+                          </span>
+                        )}
+                        <TicketStatusLabel ticket={k} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {tab === 'discussion' && <Discussion project={project} ticket={t} />}
+            {tab === 'runs' && <TicketRuns ids={t.runs} />}
+          </div>
+
+          <aside className="border-t border-line bg-shell px-3.5 py-3 text-[0.75rem] lg:flex-none lg:overflow-y-auto lg:border-t-0 lg:border-l lg:w-[var(--panel)]">
+            {t.parent && (
+              <Section title="Parent">
+                <TicketLink id={t.parent} all={tickets} />
+                {parent?.progress && (
+                  <div className="mt-0.5 text-fg-subtle">
+                    {parent.progress.done} of {parent.progress.total} done
+                  </div>
+                )}
+              </Section>
+            )}
+            {isParent && (
+              <Section title="Progress">
+                {t.progress?.done ?? 0} of {t.progress?.total ?? kids.length} done
+              </Section>
+            )}
+            <Section title="Prerequisites">
+              {t.dependsOn.map((d) => (
+                <div key={d} className="flex items-center gap-2 py-0.5">
+                  <TicketLink id={d} all={tickets} prerequisite />
+                  <button
+                    type="button"
+                    aria-label={`Stop waiting for ${d}`}
+                    title="Remove dependency"
+                    onClick={() => void change({ dependsOn: t.dependsOn.filter((x) => x !== d) })}
+                    className="ml-auto text-fg-subtle hover:text-danger"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <label className="mt-1 flex flex-col gap-1 text-fg-subtle">
+                Add dependency
+                <select
+                  value=""
+                  onChange={(e) => e.target.value && void change({ dependsOn: [...t.dependsOn, e.target.value] })}
+                  className="w-full min-w-0 rounded-md border border-line bg-bg px-1.5 py-0.5 text-fg"
+                >
+                  <option value="">choose a ticket…</option>
+                  {tickets
+                    .filter(
+                      (x) =>
+                        x.id !== t.id &&
+                        x.id !== t.parent &&
+                        x.parent !== t.id &&
+                        x.status !== 'done' &&
+                        !t.dependsOn.includes(x.id),
+                    )
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.id} {x.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </Section>
+            <Section title="Blocks">
+              {blocks(t, tickets).map((b) => (
+                <div key={b.id} className="py-0.5">
+                  <TicketLink id={b.id} all={tickets} />
+                </div>
+              ))}
+            </Section>
+            <Section title="Automation">
+              <label className="flex items-start gap-2 text-fg-muted">
+                <input
+                  type="checkbox"
+                  checked={!!t.autoApprove}
+                  disabled={busy || !t.autoPlan}
+                  onChange={(e) => void change({ autoApprove: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  Auto-approve
+                  <span className="block text-[0.6875rem] text-fg-subtle">
+                    {t.autoPlan
+                      ? 'An approved plan sends its subtickets to execution.'
+                      : 'Needs auto-plan, which this ticket does not have.'}
+                  </span>
                 </span>
-              </span>
-            </label>
-          </Section>
-          <Section title="Repository">{t.repo || name}</Section>
-        </aside>
+              </label>
+            </Section>
+            <Section title="Repository">{t.repo || name}</Section>
+          </aside>
+        </div>
       </div>
       {adding && (
         <NewTicketDialog project={project} tickets={tickets} parent={t.id} onClose={() => setAdding(false)} />
