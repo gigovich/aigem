@@ -53,11 +53,11 @@ function shown(t: Ticket, filter: TicketFilter, needle: string): boolean {
   return true
 }
 
-/** Top-level tickets in order, each followed by its shown subtickets unless collapsed. */
+/** Roots newest-first (input order reversed), each followed by its shown subtickets in their stored order unless collapsed. */
 export function treeRows(tickets: Ticket[], filter: TicketFilter, needle: string, collapsed: Set<string>): TicketRow[] {
   const q = needle.trim().toLowerCase()
   const rows: TicketRow[] = []
-  for (const top of tickets.filter((t) => !t.parent)) {
+  for (const top of tickets.filter((t) => !t.parent).reverse()) {
     const kids = tickets.filter((t) => t.parent === top.id && shown(t, filter, q))
     if (!shown(top, filter, q) && kids.length === 0) continue
     const open = !collapsed.has(top.id)
