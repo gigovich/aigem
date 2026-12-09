@@ -354,7 +354,7 @@ export function Task({ id = '' }: { id?: string }) {
         </div>
 
         <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-          <div className="flex min-w-0 flex-col px-4.5 py-2.5 lg:flex-1 lg:overflow-y-auto">
+          <div className="flex min-w-0 flex-col px-4.5 py-2.5 *:flex-none lg:flex-1 lg:overflow-y-auto">
             {t.status === 'blocked' && (
               <Blocked
                 ticket={t}
