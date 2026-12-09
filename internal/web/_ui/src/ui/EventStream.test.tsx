@@ -26,6 +26,41 @@ test('thinking is drawn closed, and opens to the whole thought', () => {
   expect(details).toHaveTextContent('Read the store first.')
 })
 
+// Opening a long session must show the newest row without moving the page:
+// the log scrolls itself, never an ancestor. jsdom has no layout, so the log
+// is given a fake height and its scroll asks are recorded. Consecutive
+// reasoning events merge into one row, so the rows use their own kinds.
+test('a new row scrolls the log to its bottom, and follow off leaves it be', () => {
+  const { rows: first } = applyAll(emptyRun(), [thought(1, 'thinking')])
+  const { rows: second } = applyAll(emptyRun(), [
+    thought(1, 'thinking'),
+    toolEnd(2, { text: 'a result' }),
+  ])
+  const { rows: third } = applyAll(emptyRun(), [
+    thought(1, 'thinking'),
+    toolEnd(2, { text: 'a result' }),
+    thought(3, 'more thinking'),
+  ])
+  expect(third.length).toBe(first.length + 2)
+  const { container, rerender } = render(<EventStream rows={first} label="Run" />)
+  const log = container.querySelector('[role="log"]')!
+  const scrolls: number[] = []
+  Object.defineProperty(log, 'scrollHeight', { get: () => 1234, configurable: true })
+  Object.defineProperty(log, 'scrollTop', {
+    get: () => 0,
+    set: (v: number) => scrolls.push(v),
+    configurable: true,
+  })
+
+  // A new row arrives while following: the log asks to sit at its own bottom.
+  rerender(<EventStream rows={second} label="Run" />)
+  expect(scrolls).toEqual([1234])
+
+  // Not following: another row arrives, and the reader's place stays put.
+  rerender(<EventStream rows={third} follow={false} label="Run" />)
+  expect(scrolls).toEqual([1234])
+})
+
 // jsdom lays nothing out, so the preview falls back to counting lines: four
 // or fewer need no control, five do. The name is a line of the preview too.
 // The matcher is a function because testing-library normalises the newlines a

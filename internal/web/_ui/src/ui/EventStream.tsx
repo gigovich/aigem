@@ -168,18 +168,25 @@ const Row = memo(function Row({
  * colour cannot.
  */
 export function EventStream({ rows, follow = true, live, label, onOpenBlob }: Props) {
-  const end = useRef<HTMLDivElement>(null)
+  const log = useRef<HTMLDivElement>(null)
   const last = rows[rows.length - 1]?.key
 
   useEffect(() => {
     if (!follow) return
-    // Guarded: jsdom's elements have no scrollIntoView, and a component that
-    // threw here would take the whole screen down in every test that renders it.
-    end.current?.scrollIntoView?.({ block: 'end' })
+    const el = log.current
+    if (!el) return
+    // The log scrolls itself: scrollIntoView on a marker would scroll any
+    // ancestor that can scroll too, dragging the whole page with it.
+    el.scrollTop = el.scrollHeight
   }, [follow, last, live?.text])
 
   return (
-    <div className="flex-1 overflow-y-auto pt-1.5 pb-10" role="log" aria-label={label}>
+    <div
+      ref={log}
+      className="flex-1 overflow-y-auto overscroll-y-contain pt-1.5 pb-10"
+      role="log"
+      aria-label={label}
+    >
       {rows.map((r) => (
         <Row key={r.key} row={r} onOpenBlob={onOpenBlob} />
       ))}
@@ -192,7 +199,6 @@ export function EventStream({ rows, follow = true, live, label, onOpenBlob }: Pr
           <span className="text-fg-muted">{live.text}</span>
         </div>
       )}
-      <div ref={end} />
     </div>
   )
 }
