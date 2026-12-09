@@ -539,7 +539,7 @@ test('the palette opens a ticket found by its title', async () => {
   await userEvent.keyboard('{Control>}k{/Control}')
   const palette = await screen.findByRole('dialog', { name: 'Command palette' })
   await userEvent.keyboard('Runner change')
-  expect(within(palette).getAllByRole('option')[0]).toHaveTextContent('TCK-4 Runner change')
+  expect(within(palette).getAllByRole('option')[0]).toHaveTextContent('TCK-4 · Runner change')
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(window.location.pathname).toBe('/task/TCK-4'))
 })
