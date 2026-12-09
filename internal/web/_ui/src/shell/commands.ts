@@ -32,6 +32,12 @@ export type PaletteItem = {
   hint: string
   icon: string
   group: PaletteGroup
+  /**
+   * An alternative text a query may match, scored alongside the visible label
+   * and hint with the same rules. Optional: items without it match exactly as
+   * they did before.
+   */
+  search?: string
   run: () => void
 }
 
@@ -134,9 +140,13 @@ export function paletteItems(state: AppState): PaletteItem[] {
       items.push({
         id: `ticket-${t.id}`,
         // The ID and title are what tells one ticket from the next, so they lead
-        // the row; what the row does stays searchable in the hint.
+        // the row; what the row does stays searchable in the hint. The ID-first
+        // layout pushed "Open ticket" past the ID, so a combined query like
+        // "open ticket TCK-2" found nothing; the action-first text lives on as
+        // an alternative match.
         label: `${t.id} · ${t.title}`,
         hint: 'Open ticket',
+        search: `open ticket ${t.id} ${t.title}`,
         icon: '#',
         group: 'Navigate',
         run: go({ screen: 'task', id: t.id }),
@@ -222,10 +232,8 @@ export function paletteItems(state: AppState): PaletteItem[] {
  * having: "nsn" finds "New session". The score prefers an early, tight match,
  * so the thing whose name starts with what was typed comes first.
  */
-export function score(item: PaletteItem, query: string): number {
-  if (!query) return 0
-  const haystack = `${item.label} ${item.hint}`.toLowerCase()
-  const needle = query.toLowerCase().replace(/\s+/g, '')
+/** The subsequence score of one text, or -1 when a character never shows up. */
+function subsequenceScore(haystack: string, needle: string): number {
   let at = -1
   let first = -1
   let gaps = 0
@@ -237,6 +245,24 @@ export function score(item: PaletteItem, query: string): number {
     at = found
   }
   return first * 2 + gaps
+}
+
+export function score(item: PaletteItem, query: string): number {
+  if (!query) return 0
+  const needle = query.toLowerCase().replace(/\s+/g, '')
+  const visible = subsequenceScore(
+    `${item.label} ${item.hint}`.toLowerCase(),
+    needle,
+  )
+  // An item's alternative search text is a second way in, never a bonus: the
+  // tighter of the two matches wins, so nothing is pushed down the list.
+  const alternative =
+    item.search === undefined
+      ? -1
+      : subsequenceScore(item.search.toLowerCase(), needle)
+  if (visible < 0) return alternative
+  if (alternative < 0) return visible
+  return Math.min(visible, alternative)
 }
 
 export function filter(items: PaletteItem[], query: string): PaletteItem[] {
