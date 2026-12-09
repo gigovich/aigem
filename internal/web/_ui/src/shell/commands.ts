@@ -133,8 +133,10 @@ export function paletteItems(state: AppState): PaletteItem[] {
     for (const t of state.tickets) {
       items.push({
         id: `ticket-${t.id}`,
-        label: 'Open ticket',
-        hint: `${t.id} ${t.title}`,
+        // The ID and title are what tells one ticket from the next, so they lead
+        // the row; what the row does stays searchable in the hint.
+        label: `${t.id} · ${t.title}`,
+        hint: 'Open ticket',
         icon: '#',
         group: 'Navigate',
         run: go({ screen: 'task', id: t.id }),

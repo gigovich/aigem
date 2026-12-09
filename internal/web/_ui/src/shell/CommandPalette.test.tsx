@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import { mountApp, RUN } from '@/test/harness'
+import type { Ticket } from '@/lib/wire'
+import { store } from '@/state/app'
+import { META, mountApp, RUN } from '@/test/harness'
 import { filter, ordered, score } from './commands'
 import type { PaletteItem } from './commands'
 
@@ -155,6 +157,82 @@ test('a command from the palette lands in the composer', async () => {
   await waitFor(() =>
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('/compact '),
   )
+})
+
+const LONG_TITLE =
+  'Audit the aigem web UI and build a prioritized follow-up backlog of every remaining unwalked surface'
+const ticketFixture = (id: string, title: string): Ticket => ({
+  id,
+  repo: '',
+  title,
+  body: '',
+  status: 'open',
+  dependsOn: [],
+  by: 'you',
+  comments: [],
+  runs: [],
+  runnable: false,
+  attachments: [],
+})
+
+// What tells one ticket from the next is its ID and title, so they lead the row;
+// what the row does - "Open ticket" - stays searchable as the hint.
+test('ticket rows lead with their ID and title and open the ticket they name', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    meta: { features: { ...META.features, tickets: true } },
+    routes: {
+      '/api/projects/PRJ-0/tickets': () =>
+        new Response(
+          JSON.stringify([ticketFixture('TCK-1', 'Roadmap'), ticketFixture('TCK-2', LONG_TITLE)]),
+          { status: 200 },
+        ),
+    },
+  })
+  await waitFor(() => expect(store.get().tickets).toHaveLength(2))
+
+  await user.keyboard('{Control>}k{/Control}')
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+  const field = within(palette).getByRole('combobox')
+
+  const search = async (needle: string) => {
+    await user.clear(field)
+    await user.type(field, needle)
+  }
+
+  await search('TCK-2')
+  expect(commands().some((o) => o.textContent?.includes(`TCK-2 · ${LONG_TITLE}`))).toBe(true)
+  expect(commands().some((o) => o.textContent?.includes('Open ticket'))).toBe(true)
+
+  await search('follow-up backlog')
+  expect(commands().some((o) => o.textContent?.includes('TCK-2 ·'))).toBe(true)
+
+  await search('open ticket')
+  expect(commands().some((o) => o.textContent?.includes('TCK-2 ·'))).toBe(true)
+
+  // Selecting the row opens the ticket it names.
+  const row = commands().find((o) => o.textContent?.includes('TCK-2 ·'))
+  expect(row).toBeDefined()
+  await user.click(row!)
+  await waitFor(() => expect(window.location.pathname).toBe('/task/TCK-2'))
+})
+
+// The section heading says the category once; the compact per-row category is
+// only for the filtered list, where there are no headings to say it.
+test('grouped options do not repeat their section heading', async () => {
+  const user = userEvent.setup()
+  await mountApp()
+
+  await user.keyboard('{Control>}k{/Control}')
+  await screen.findByRole('dialog', { name: 'Command palette' })
+
+  for (const option of commands()) {
+    expect(option.textContent).not.toContain('Navigate')
+  }
+  expect(screen.getAllByText('Navigate')).toHaveLength(1)
+
+  await user.keyboard('activity')
+  expect(commands()[0]).toHaveTextContent('Navigate')
 })
 
 // A command with no browser shape is worse than a short palette.

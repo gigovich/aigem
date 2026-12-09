@@ -107,16 +107,39 @@ export function CommandPalette({ matches, query, onQuery, index, onIndex, groupe
                   aria-selected={i === index}
                   onClick={item.run}
                   onMouseEnter={() => onIndex(i)}
-                  className={`flex h-8 items-center gap-2.5 rounded-md px-2.25 hover:bg-s0 ${
+                  className={`flex items-start gap-2.5 rounded-md px-2.25 py-1.75 hover:bg-s0 ${
                     i === index ? 'bg-s0' : ''
                   }`}
                 >
-                  <span aria-hidden="true" className="w-3.5 text-center font-mono text-[0.75rem] text-fg-subtle">
+                  {/* A fixed icon column and one flexible text column, so the
+                      labels of adjacent rows share a left edge. Vertical padding
+                      rather than a fixed height, and wrapping over anywhere, so
+                      a long or unbroken title grows the row inside its own
+                      highlight instead of overflowing it. */}
+                  <span
+                    aria-hidden="true"
+                    className="w-3.5 shrink-0 pt-px text-center font-mono text-[0.75rem] leading-5 text-fg-subtle"
+                  >
                     {item.icon}
                   </span>
-                  <span className="text-[0.84375rem] text-fg">{item.label}</span>
-                  <span className="font-mono text-[0.71875rem] text-fg-subtle">{item.hint}</span>
-                  <span className="ml-auto font-mono text-[0.6875rem] text-fg-subtle">{item.group}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block wrap-anywhere text-[0.84375rem] leading-5 text-fg">
+                      {item.label}
+                    </span>
+                    {item.hint && (
+                      <span className="block wrap-anywhere text-[0.71875rem] leading-4 text-fg-muted">
+                        {item.hint}
+                      </span>
+                    )}
+                  </span>
+                  {/* The category is shown once per section as a heading; the
+                      compact per-row text is only for the filtered list, where
+                      there are no headings. */}
+                  {!grouped && (
+                    <span className="ml-auto shrink-0 pt-px font-mono text-[0.6875rem] leading-5 text-fg-subtle">
+                      {item.group}
+                    </span>
+                  )}
                 </div>
               </div>
             )
