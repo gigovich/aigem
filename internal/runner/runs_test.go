@@ -2256,3 +2256,476 @@ func TestSetModelsReachesALiveSession(t *testing.T) {
 		t.Fatalf("SwitchModel after SetModels: %v", err)
 	}
 }
+
+// A pause is not an ending: the run comes back under its own id, in the same
+// conversation with the history the pause saved, and the journal's event
+// sequence continues from where the pause left it. The original prompt is not
+// resent - the restored history is the context the client's next message
+// continues.
+func TestAPausedRunResumesUnderItsOwnIDWithItsHistory(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cwd := project(t)
+	model := newFakeModel(t)
+	path := filepath.Join(t.TempDir(), "runs.json")
+	var built lastSession
+	var opened, released atomic.Int64
+	runs, err := runner.NewRuns(runner.RunsConfig{
+		Store: store.New[[]runner.Run](path),
+		Open: func(_ context.Context, req runner.RunRequest) (*runner.Session, runner.Opened, error) {
+			_, reg := newEnvAndTools(t, cwd)
+			s := runner.NewSession(runner.Spec{Mode: req.Mode, Tools: reg, Backend: model.ref("m"), Title: req.Title})
+			opened.Add(1)
+			built.set(s.Local)
+			return s, runner.Opened{Model: "test/model", Root: cwd, Release: func() { released.Add(1) }}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runs.Close)
+
+	v := create(t, runs, runner.RunRequest{Title: "paused one"})
+	if err := runs.Apply(v.ID, runner.RunOp{Op: runner.OpSubmit, Text: "first"}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	waitIdle(t, runs, v.ID)
+	sid := built.get(t).Meta().ID
+	evs, err := runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	var beforeSeq uint64
+	for _, ev := range evs {
+		beforeSeq = ev.Seq
+	}
+	reqsBefore := len(model.requests())
+
+	if err := runs.Pause(v.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	got, err := runs.Get(v.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status != runner.RunPaused || got.Live {
+		t.Errorf("after pause: %+v, want paused and not live", got)
+	}
+	// The conversation the pause saved is on disk under the run's own id, which
+	// is what a resume - here or after a restart - restores.
+	if _, err := session.Load(sid); err != nil {
+		t.Errorf("the paused run's conversation is not on disk: %v", err)
+	}
+
+	resumed, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if resumed.ID != v.ID || !resumed.Live || resumed.Status != runner.RunOpen {
+		t.Errorf("after resume: %+v, want the same run, live and open", resumed)
+	}
+	// The history came back: the session built for the resume holds the
+	// conversation from before the pause...
+	msgs := built.get(t).Agent().Messages()
+	var sawFirst, sawReply bool
+	for _, m := range msgs {
+		if m.Role == "user" && strings.Contains(m.Content, "first") {
+			sawFirst = true
+		}
+		if m.Role == "assistant" && strings.Contains(m.Content, "ok") {
+			sawReply = true
+		}
+	}
+	if !sawFirst || !sawReply {
+		t.Errorf("the resumed session holds %d messages, want the paused conversation among them", len(msgs))
+	}
+	// ...and resuming did not ask the model anything: the prompt is restored,
+	// not sent again.
+	if n := len(model.requests()); n != reqsBefore {
+		t.Errorf("resuming made %d model requests, want %d (the prompt is not resent)", n, reqsBefore)
+	}
+
+	// The next message continues the same conversation, history and all.
+	if err := runs.Apply(v.ID, runner.RunOp{Op: runner.OpSubmit, Text: "second"}); err != nil {
+		t.Fatalf("submit after resume: %v", err)
+	}
+	waitIdle(t, runs, v.ID)
+	reqs := model.requests()
+	if len(reqs) <= reqsBefore {
+		t.Fatalf("the message after the resume made no model request (%d)", len(reqs))
+	}
+	last := reqs[len(reqs)-1]
+	var sawOld, sawNew bool
+	for _, m := range last.Messages {
+		if strings.Contains(m.Content, "first") {
+			sawOld = true
+		}
+		if strings.Contains(m.Content, "second") {
+			sawNew = true
+		}
+	}
+	if !sawOld || !sawNew {
+		t.Error("the model did not see the conversation continued: the restored history or the new message is missing")
+	}
+
+	// The journal continues rather than restarting: the whole timeline is in
+	// non-decreasing order, and events past the pause carry sequence numbers
+	// above everything before it.
+	evs, err = runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatalf("Events after resume: %v", err)
+	}
+	var continued bool
+	var lastSeq uint64
+	for _, ev := range evs {
+		if ev.Seq < lastSeq {
+			t.Errorf("a sequence number went backwards: %d after %d", ev.Seq, lastSeq)
+		}
+		lastSeq = ev.Seq
+		if ev.Seq > beforeSeq {
+			continued = true
+		}
+	}
+	if !continued {
+		t.Errorf("no event continued past the pause at seq %d", beforeSeq)
+	}
+	if opened.Load() != 2 {
+		t.Errorf("the cycle opened %d sessions, want 2 (the pause built a second one)", opened.Load())
+	}
+	if released.Load() != 1 {
+		t.Errorf("the cycle released %d environments, want 1 (the pause's)", released.Load())
+	}
+}
+
+// A pause is durable: the restart reads the table and finds the run paused, not
+// closed, and the pause still means what it promised - the conversation comes
+// back under the same id.
+func TestAPauseSurvivesARestartAndStaysResumable(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "runs.json")
+	var built lastSession
+	runs := newRunsRecording(t, path, nil, nil, &built)
+	v := create(t, runs, runner.RunRequest{Title: "held"})
+	if err := runs.Apply(v.ID, runner.RunOp{Op: runner.OpSubmit, Text: "remember this"}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	waitIdle(t, runs, v.ID)
+	if err := runs.Pause(v.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// The restart reads the table over the same file: the paused run is paused,
+	// not brought to closed the way an open one is.
+	again := newRunsRecording(t, path, nil, nil, &built)
+	got, err := again.Get(v.ID)
+	if err != nil {
+		t.Fatalf("Get after restart: %v", err)
+	}
+	if got.Status != runner.RunPaused || got.Live {
+		t.Errorf("after restart: %+v, want the pause kept, not closed", got)
+	}
+
+	// And the pause still means what it promised: the run resumes under its own
+	// id with its history.
+	resumed, err := again.Resume(context.Background(), v.ID, runner.RunRequest{})
+	if err != nil {
+		t.Fatalf("Resume after restart: %v", err)
+	}
+	if resumed.ID != v.ID || !resumed.Live || resumed.Status != runner.RunOpen {
+		t.Errorf("after resume: %+v, want the same run, live and open", resumed)
+	}
+	var sawHistory bool
+	for _, m := range built.get(t).Agent().Messages() {
+		if m.Role == "user" && strings.Contains(m.Content, "remember this") {
+			sawHistory = true
+		}
+	}
+	if !sawHistory {
+		t.Error("the resumed session came back without the conversation the pause saved")
+	}
+}
+
+// The resume and pause refusals are state conflicts, distinct from a missing
+// id: a closed run is final, a live run is already where a resume is going.
+func TestAResumeRefusesWhatIsNotPaused(t *testing.T) {
+	runs := newRuns(t, "", nil, nil)
+	v := create(t, runs, runner.RunRequest{Title: "live"})
+
+	if _, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{}); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("Resume(live) = %v, want ErrRunState", err)
+	}
+	if err := runs.Stop(v.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	// A closed run is final: the refusal is a conflict, and it does not read as
+	// a missing id.
+	_, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{})
+	if !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("Resume(closed) = %v, want ErrRunState", err)
+	}
+	if errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Resume(closed) = %v, reads as a missing run", err)
+	}
+	// An id that is not in the table is a missing id.
+	if _, err := runs.Resume(context.Background(), "RUN-999999", runner.RunRequest{}); !errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Resume(missing) = %v, want ErrNoRun", err)
+	}
+	// Pausing what is not live is a conflict of the same kind.
+	if err := runs.Pause(v.ID); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("Pause(closed) = %v, want ErrRunState", err)
+	}
+}
+
+// RemoveInactive is the user-facing delete: it refuses a run that is live or
+// mid-transition without touching it, and it deletes a paused or closed run
+// with everything that belongs to it.
+func TestRemoveInactiveRefusesALiveRunAndDeletesAPausedOne(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "runs.json")
+	var built lastSession
+	var opened, released atomic.Int64
+	runs := newRunsRecording(t, path, &opened, &released, &built)
+	v := create(t, runs, runner.RunRequest{Title: "doomed"})
+	if err := runs.Apply(v.ID, runner.RunOp{Op: runner.OpSubmit, Text: "work"}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	waitIdle(t, runs, v.ID)
+	liveSid := built.get(t).Meta().ID
+
+	// A live run is refused, and nothing about it is touched.
+	if err := runs.RemoveInactive(v.ID); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("RemoveInactive(live) = %v, want ErrRunState", err)
+	}
+	if _, err := runs.Get(v.ID); err != nil {
+		t.Errorf("the refused run is gone: %v", err)
+	}
+	if released.Load() != 0 {
+		t.Errorf("the refused removal released %d environments", released.Load())
+	}
+
+	// A paused run is the person's to delete: the row and the files both go.
+	if err := runs.Pause(v.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if err := runs.RemoveInactive(v.ID); err != nil {
+		t.Fatalf("RemoveInactive(paused): %v", err)
+	}
+	if _, err := runs.Get(v.ID); !errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Get after delete = %v, want ErrNoRun", err)
+	}
+	if left := remainingFiles(t, liveSid); len(left) != 0 {
+		t.Errorf("files left after deleting a paused run: %v", left)
+	}
+
+	// A closed run deletes the same way, and an unknown id is a missing id.
+	w := create(t, runs, runner.RunRequest{Title: "done"})
+	if err := runs.Stop(w.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	closedSid := built.get(t).Meta().ID
+	if err := runs.RemoveInactive(w.ID); err != nil {
+		t.Errorf("RemoveInactive(closed) = %v", err)
+	}
+	if left := remainingFiles(t, closedSid); len(left) != 0 {
+		t.Errorf("files left after deleting a closed run: %v", left)
+	}
+	if err := runs.RemoveInactive("RUN-999999"); !errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("RemoveInactive(missing) = %v, want ErrNoRun", err)
+	}
+}
+
+// Transitions on one run are serialized: two pauses race to exactly one
+// winner, and while a resume is building its session the row refuses every
+// other move. A forced removal landing inside that window leaves the builder
+// to find its row gone and release what it built.
+func TestTransitionsOnOneRunSerialize(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cwd := project(t)
+	path := filepath.Join(t.TempDir(), "runs.json")
+	// held gates the builds: while it is engaged, every Open blocks on it,
+	// which is the window Resume holds the row in while its session is built.
+	var held atomic.Pointer[chan struct{}]
+	entered := make(chan struct{}, 8)
+	var opened, released atomic.Int64
+	var built lastSession
+	runs, err := runner.NewRuns(runner.RunsConfig{
+		Store: store.New[[]runner.Run](path),
+		Open: func(ctx context.Context, req runner.RunRequest) (*runner.Session, runner.Opened, error) {
+			if ch := held.Load(); ch != nil {
+				entered <- struct{}{}
+				// Blocked on receive: close(gate) releases every builder at
+				// once, while a blocked send on a closed channel would panic.
+				select {
+				case <-*ch:
+				case <-ctx.Done():
+					return nil, runner.Opened{}, ctx.Err()
+				}
+			}
+			_, reg := newEnvAndTools(t, cwd)
+			s := runner.NewSession(runner.Spec{Mode: req.Mode, Tools: reg, Backend: deadBackend(), Title: req.Title})
+			opened.Add(1)
+			built.set(s.Local)
+			return s, runner.Opened{Model: "test/model", Root: cwd, Release: func() { released.Add(1) }}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runs.Close)
+
+	v := create(t, runs, runner.RunRequest{Title: "race"})
+
+	// Two pauses race: one wins, the other is told the run is not live.
+	var wg sync.WaitGroup
+	paused := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			paused[i] = runs.Pause(v.ID)
+		}(i)
+	}
+	wg.Wait()
+	wins := 0
+	for _, err := range paused {
+		switch {
+		case err == nil:
+			wins++
+		case !errors.Is(err, runner.ErrRunState):
+			t.Fatalf("Pause race: %v, want nil or ErrRunState", err)
+		}
+	}
+	if wins != 1 {
+		t.Errorf("two Pauses on one run: %d succeeded, want exactly one", wins)
+	}
+
+	arm := func() chan struct{} {
+		ch := make(chan struct{})
+		held.Store(&ch)
+		return ch
+	}
+	type result struct {
+		v   runner.RunView
+		err error
+	}
+
+	// A resume is building; the row refuses every other move while it is.
+	gate := arm()
+	done := make(chan result, 1)
+	go func() {
+		v, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{})
+		done <- result{v, err}
+	}()
+	<-entered
+
+	if _, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{}); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("second Resume while resuming = %v, want ErrRunState", err)
+	}
+	if err := runs.RemoveInactive(v.ID); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("RemoveInactive while resuming = %v, want ErrRunState", err)
+	}
+	if err := runs.Pause(v.ID); !errors.Is(err, runner.ErrRunState) {
+		t.Errorf("Pause while resuming = %v, want ErrRunState", err)
+	}
+	// The view still tells the truth meanwhile: paused, not live.
+	if got, err := runs.Get(v.ID); err != nil || got.Live || got.Status != runner.RunPaused {
+		t.Errorf("Get while resuming = %+v, %v; want paused and not live", got, err)
+	}
+
+	close(gate)
+	held.Store(nil)
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("Resume: %v", res.err)
+	}
+	if res.v.ID != v.ID || !res.v.Live || res.v.Status != runner.RunOpen {
+		t.Errorf("resumed: %+v, want the same run live and open", res.v)
+	}
+
+	// A forced removal - the rollback path's - lands inside the next resume's
+	// window: the builder finds its row gone and releases what it built rather
+	// than leaking a session nobody holds.
+	if err := runs.Pause(v.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	gate = arm()
+	done = make(chan result, 1)
+	go func() {
+		v, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{})
+		done <- result{v, err}
+	}()
+	<-entered
+	if err := runs.Remove(v.ID); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	close(gate)
+	held.Store(nil)
+	res = <-done
+	if !errors.Is(res.err, runner.ErrNoRun) {
+		t.Errorf("Resume whose row went = %v, want ErrNoRun", res.err)
+	}
+	if _, err := runs.Get(v.ID); !errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Get after removal = %v, want ErrNoRun", err)
+	}
+	// Every session the cycle built was released: the pause's close, and the
+	// builder whose row went.
+	if opened.Load() != 3 || released.Load() != 3 {
+		t.Errorf("the cycle opened %d sessions and released %d, want 3 and 3", opened.Load(), released.Load())
+	}
+	// The discarded build wrote nothing: its throwaway conversation is not on
+	// disk, and the removed run's files are gone with it.
+	if left := remainingFiles(t, built.get(t).Meta().ID); len(left) != 0 {
+		t.Errorf("the discarded resume left files behind: %v", left)
+	}
+}
+
+// A resume whose restore cannot happen - the saved conversation is gone - is an
+// error, and the run stays paused: it did not come back empty, and the session
+// that was built for it is released rather than leaked.
+func TestAFailedRestoreLeavesTheRunPaused(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "runs.json")
+	var built lastSession
+	var opened, released atomic.Int64
+	runs := newRunsRecording(t, path, &opened, &released, &built)
+	v := create(t, runs, runner.RunRequest{Title: "restore"})
+	if err := runs.Apply(v.ID, runner.RunOp{Op: runner.OpSubmit, Text: "first"}); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	waitIdle(t, runs, v.ID)
+	sid := built.get(t).Meta().ID
+	if err := runs.Pause(v.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// The saved conversation is deleted from under the run: the restore has
+	// nothing to restore.
+	if err := session.Remove(sid); err != nil {
+		t.Fatalf("removing the conversation: %v", err)
+	}
+	if _, err := runs.Resume(context.Background(), v.ID, runner.RunRequest{}); err == nil {
+		t.Fatal("Resume succeeded with no conversation to restore")
+	}
+
+	// The run is still paused, the transition left no residue, and the session
+	// built for the failed resume was released.
+	got, err := runs.Get(v.ID)
+	if err != nil {
+		t.Fatalf("Get after the failed resume: %v", err)
+	}
+	if got.Status != runner.RunPaused || got.Live {
+		t.Errorf("after the failed resume: %+v, want still paused and not live", got)
+	}
+	if released.Load() != 2 {
+		t.Errorf("released = %d, want 2 (the pause's close and the failed resume's build)", released.Load())
+	}
+	// The journal is untouched: the run was not deleted, only its resume failed.
+	if err := runs.RemoveInactive(v.ID); err != nil {
+		t.Errorf("RemoveInactive after the failed resume = %v", err)
+	}
+}
