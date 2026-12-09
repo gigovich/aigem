@@ -122,6 +122,85 @@ func TestAPlannerTurnAlwaysEndsInReview(t *testing.T) {
 	}
 }
 
+// A paused planner keeps its role: the same run id over the repository with no
+// worktree, the plan's tools, and the ticket left planning. The resume continues
+// the plan in exactly one new turn - drafting and finishing it - and the turn
+// ends the way a planner's turn always does: in review.
+func TestAPausedPlannerResumesAndHandsThePlanToReview(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.openTicket("big goal")
+	f.script.then(hold())
+	v := f.plan(id)
+	waitUntil(t, func() bool { return f.script.left() == 0 })
+
+	if err := f.tr.Pause(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	rv, _ := f.runs.Get(v.ID)
+	if rv.Status != RunPaused || rv.Live || rv.ID != v.ID || rv.TicketID != id || rv.Worktree != "" ||
+		rv.Root != f.repo {
+		t.Fatalf("run = %+v, want the same paused planner over the repository", rv)
+	}
+	got, _ := f.tickets.Get(f.project, id)
+	if got.Status != TicketPlanning || len(got.Comments) != 0 || !slices.Equal(got.Runs, []string{v.ID}) {
+		t.Fatalf("ticket = %s %v with %d comments, want it kept planning and untouched",
+			got.Status, got.Runs, len(got.Comments))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if again, _ := f.tickets.Get(f.project, id); len(again.Comments) != 0 {
+		t.Errorf("a late turn end wrote %q to a paused planner's ticket", lastComment(again))
+	}
+
+	// The resumed planner keeps its role's tools: it drafts a subticket and
+	// finishes the plan, in one new turn over the saved conversation.
+	f.script.then(
+		call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"Two steps."}`),
+		say("Planned."),
+	)
+	back, err := f.tr.Resume(context.Background(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.ID != v.ID || back.TicketID != id || back.Root != f.repo || !back.Live {
+		t.Fatalf("resumed planner = %+v, want the same run live again", back)
+	}
+	got = f.next(id, 0)
+	if got.Status != TicketReview || lastComment(got) != "Two steps." || got.Progress == nil ||
+		got.Progress.Total != 1 || !slices.Equal(got.Runs, []string{v.ID}) {
+		t.Fatalf("ticket = %s %q %+v runs %v", got.Status, lastComment(got), got.Progress, got.Runs)
+	}
+	if k, _ := f.tickets.Get(f.project, "TCK-2"); k.Status != TicketOpen || k.By != "run "+v.ID {
+		t.Errorf("draft = %+v", k)
+	}
+	waitUntil(t, func() bool { rv, _ := f.runs.Get(v.ID); return !rv.Live })
+
+	evs, err := f.runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	var told []string
+	for _, ev := range evs {
+		switch ev.Kind {
+		case uisession.KindTurnStart:
+			starts++
+		case uisession.KindUserMessage:
+			told = append(told, ev.Text)
+		}
+	}
+	if starts != 2 {
+		t.Errorf("the planner had %d turns, want the interrupted one and exactly one resumed", starts)
+	}
+	if len(told) != 2 || !strings.Contains(told[0], "# "+id) || !strings.Contains(told[0], planRule) {
+		t.Errorf("the planner's conversation = %q, want its own first message kept", told)
+	}
+	if len(told) == 2 && (!strings.Contains(told[1], "paused and resumed") || strings.Contains(told[1], planRule)) {
+		t.Errorf("the resume message = %q, want one word of continuation and no replayed start", told[1])
+	}
+	waitUntil(t, func() bool { return f.toldAbout("review: Two steps.") })
+}
+
 func TestPlanRefusesATicketThatCannotBePlanned(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, gitRepo(t, "main"))
@@ -269,8 +348,8 @@ func TestATurnAfterTheReviewDoesNotTakeThePlanBack(t *testing.T) {
 	f.tr.mu.Lock()
 	tr := f.tr.byRun[v.ID]
 	f.tr.mu.Unlock()
-	f.tr.onTurn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "Planned."})
-	f.tr.onTurn(tr, uisession.Event{Kind: uisession.KindTurnStart})
+	f.turn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "Planned."})
+	f.turn(tr, uisession.Event{Kind: uisession.KindTurnStart})
 	if err := f.tr.Stop(v.ID); !errors.Is(err, ErrRunClosed) {
 		t.Errorf("stop after review = %v, want ErrRunClosed", err)
 	}
