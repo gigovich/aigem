@@ -270,6 +270,31 @@ test('grouped options do not repeat their section heading', async () => {
   expect(commands()[0]).toHaveTextContent('Navigate')
 })
 
+// The section headings are pruned from the accessibility tree, so in grouped
+// mode the category rides along on each option's accessible name instead:
+// arrow-key navigation still hears which section a row belongs to, while the
+// row's visible text stays free of it.
+test('grouped options announce their category to assistive technology', async () => {
+  const user = userEvent.setup()
+  await mountApp({ commands: [{ name: '/new', description: '' }] })
+
+  await user.keyboard('{Control>}k{/Control}')
+  await screen.findByRole('dialog', { name: 'Command palette' })
+
+  const options = commands()
+  expect(options.length).toBeGreaterThan(0)
+  for (const option of options) {
+    expect(option).toHaveAccessibleName(/Navigate|Create|Execute|Preferences/)
+  }
+
+  const session = options.find((o) => o.textContent?.includes('Open agent session'))
+  expect(session).toHaveAccessibleName(/Open agent session.*Navigate/)
+
+  // An empty hint leaves no gap before the dash.
+  const slash = options.find((o) => o.textContent?.includes('/new'))
+  expect(slash?.getAttribute('aria-label')).toBe('/new — Execute')
+})
+
 // A command with no browser shape is worse than a short palette.
 test('leaves out the catalogue entries the page cannot carry out', async () => {
   const user = userEvent.setup()
