@@ -712,6 +712,21 @@ test('the dispatcher controls set slots, pause and resume, and count running tic
   expect(patches).toEqual([{ slots: 3 }, { paused: true }, { paused: false }, { shell: true }])
 })
 
+// TCK-41: the toolbar stacks into rows on phones through layout classes
+// alone - every control is still drawn exactly once, so each accessible name
+// stays unique at any viewport. Pixel alignment is a person's check, not the
+// DOM's: this counts the controls, it does not measure them.
+test('a selected project exposes one create action, one filter field and one set of dispatch controls', async () => {
+  await openTickets(PLAN, {
+    '/api/projects': () => json([HOME_PROJECT, { ...PRJ, slots: 2 }]),
+  })
+  expect(screen.getAllByRole('button', { name: 'New ticket' })).toHaveLength(1)
+  expect(screen.getAllByRole('textbox', { name: 'Filter tickets' })).toHaveLength(1)
+  expect(screen.getAllByRole('combobox', { name: 'Slots' })).toHaveLength(1)
+  expect(screen.getAllByRole('checkbox', { name: 'Shell' })).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: /^(Pause|Resume)$/ })).toHaveLength(1)
+})
+
 // TCK-30: the automation marks. A top-level form opens with both on; a
 // subticket form opens with both off and disabled; unchecking the plan
 // disables and clears the approve mark; both effective values ride the POST.
