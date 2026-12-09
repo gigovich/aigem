@@ -132,6 +132,9 @@ func NewRetrying(inner streamer, attempts int) *Retrying {
 
 // SetOnRetry installs a callback invoked before each backoff wait. It runs on
 // the streaming goroutine, so it must not block.
+// ReplaysReasoning reports whether the wrapped backend sends the steps' reasoning back.
+func (r *Retrying) ReplaysReasoning() bool { return ReplaysReasoning(r.inner) }
+
 func (r *Retrying) SetOnRetry(fn func(RetryNotice)) {
 	r.mu.Lock()
 	r.onRetry = fn

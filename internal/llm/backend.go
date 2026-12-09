@@ -178,3 +178,13 @@ func (r *Ref) Tokenize(ctx context.Context, text string) (int, error) {
 func (r *Ref) Model() ModelInfo { return r.Get().Model() }
 
 func (r *Ref) Endpoint() string { return r.Get().Endpoint() }
+
+// ReplaysReasoning reports whether the active backend sends the steps' reasoning back.
+func (r *Ref) ReplaysReasoning() bool { return ReplaysReasoning(r.Get()) }
+
+// ReplaysReasoning reports whether a backend, or the wrapper around one, sends the steps' reasoning
+// back to its server.
+func ReplaysReasoning(b any) bool {
+	c, ok := b.(interface{ ReplaysReasoning() bool })
+	return ok && c.ReplaysReasoning()
+}

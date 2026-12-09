@@ -120,11 +120,11 @@ func fileCalls(msgs []llm.Message) (map[string]fileRead, map[string]int) {
 }
 
 // evictToolResults performs stage 1 (drop tool outputs older than the keepTools
-// window, and the reasoning of the steps before it) and stage 2 (drop every read_file output a
-// later read of the same file covers, and every read of a path edited since). Messages at index
+// window) and stage 2 (drop every read_file output a later read of the same file
+// covers, and every read of a path edited since). Results at index
 // >= protectFrom are kept verbatim, so the recent verbatim tail is never
 // touched. It returns a new slice and an estimate of the characters freed;
-// message structure is preserved (only RoleTool.Content and reasoning change), so every
+// message structure is preserved (only RoleTool.Content changes), so every
 // invariant holds. Already-elided results are left untouched.
 func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Message, int) {
 	if keepTools < 0 {
@@ -144,20 +144,6 @@ func evictToolResults(msgs []llm.Message, keepTools, protectFrom int) ([]llm.Mes
 	out := make([]llm.Message, len(msgs))
 	copy(out, msgs)
 	freed := 0
-	oldBefore := protectFrom
-	if keepFrom < 0 {
-		oldBefore = 0
-	} else if keepFrom < len(toolIdx) {
-		k := toolIdx[keepFrom]
-		for k > 0 && msgs[k].Role != llm.RoleAssistant {
-			k--
-		}
-		oldBefore = min(oldBefore, k)
-	}
-	for i := range oldBefore {
-		freed += len(out[i].ReasoningContent)
-		out[i].ReasoningContent = ""
-	}
 	for pos, i := range toolIdx {
 		if i >= protectFrom {
 			continue
@@ -313,6 +299,9 @@ func renderTranscript(msgs []llm.Message) string {
 			}
 			fmt.Fprintf(&b, "USER:\n%s\n\n", content)
 		case llm.RoleAssistant:
+			if r := strings.TrimSpace(m.ReasoningContent); r != "" {
+				fmt.Fprintf(&b, "ASSISTANT THOUGHT:\n%s\n\n", r)
+			}
 			if c := strings.TrimSpace(m.Content); c != "" {
 				fmt.Fprintf(&b, "ASSISTANT:\n%s\n\n", c)
 			}
@@ -528,6 +517,8 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		if _, err := a.compactNow(ctx, "", "auto", ev); err != nil {
 			notice(ev, "auto-compaction failed: "+err.Error())
 		}
+	case cfg.Summarize && llm.ReplaysReasoning(a.client):
+		// eviction would rewrite the server's cached prompt: wait for the summary
 	case cfg.EvictAtPct > 0 && used*100/cfg.CtxSize >= cfg.EvictAtPct:
 		// Protect the recent verbatim tail: only evict results before the boundary.
 		boundary := safeBoundary(a.messages, cfg.KeepTurns)
@@ -539,8 +530,7 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		}
 		if freed > 0 {
 			a.messages = newMsgs
-			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output and reasoning",
-				freed*2/5))
+			notice(ev, fmt.Sprintf("compacting context: evicted ~%d tokens of old tool output", freed*2/5))
 			a.reportUsage(ev)
 		}
 	}
@@ -687,7 +677,10 @@ func (a *Agent) compactNow(ctx context.Context, instructions, trigger string, ev
 	} else {
 		notice(ev, "compacting context...")
 	}
-	summary, err := summarize(ctx, a.client, a.temp, toSummarize, instructions, ev)
+	// The summary reads the old tool output as an eviction leaves it: with none evicted before (a
+	// self-hosted server), all of it would leave the summary itself too little room.
+	read, _ := evictToolResults(toSummarize, cfg.KeepTools, len(toSummarize))
+	summary, err := summarize(ctx, a.client, a.temp, read, instructions, ev)
 	if err != nil {
 		return "", err
 	}

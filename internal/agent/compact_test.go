@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -558,22 +559,46 @@ func TestAnEvictionGoesDeepSoItIsRare(t *testing.T) {
 	}
 }
 
-func TestEvictDropsTheReasoningOfOldSteps(t *testing.T) {
+func TestEvictionKeepsReasoningAndTheSummaryReadsIt(t *testing.T) {
 	msgs := sample()
-	for i := range msgs {
-		if msgs[i].Role == llm.RoleAssistant {
-			msgs[i].ReasoningContent = strings.Repeat("think ", 50)
+	msgs[2].ReasoningContent = "pondering the README"
+	out, _ := evictToolResults(msgs, 0, len(msgs))
+	if out[2].ReasoningContent != msgs[2].ReasoningContent {
+		t.Fatal("eviction must keep the reasoning: dropping it rewrites a cached prompt")
+	}
+	if !strings.Contains(renderTranscript(msgs), "ASSISTANT THOUGHT:\npondering the README") {
+		t.Fatal("the summary transcript should carry the reasoning")
+	}
+}
+
+type replayingClient struct{ *fakeClient }
+
+func (replayingClient) ReplaysReasoning() bool { return true }
+
+func TestASelfHostedServerIsOnlySummarized(t *testing.T) {
+	msgs := []llm.Message{usr("goal")}
+	for i := range 10 {
+		id := fmt.Sprint("l", i)
+		msgs = append(msgs, call(id, "list_dir", fmt.Sprintf(`{"path":"%d"}`, i)),
+			toolRes(id, "list_dir", strings.Repeat("x", 4000)))
+	}
+	for _, c := range []struct{ replays, summarize, evicts bool }{
+		{false, true, true}, {true, true, false}, {true, false, true},
+	} {
+		ag := newCompactAgent(t, &fakeClient{})
+		if c.replays {
+			ag.client = llm.NewRetrying(replayingClient{&fakeClient{}}, 2)
 		}
-	}
-	out, freed := evictToolResults(msgs, 1, len(msgs))
-	if out[2].ReasoningContent != "" || out[4].ReasoningContent != "" {
-		t.Fatal("the reasoning of steps before the kept tool results should be dropped")
-	}
-	if out[6].ReasoningContent == "" || out[8].ReasoningContent == "" {
-		t.Fatal("the reasoning of the kept steps must stay")
-	}
-	if msgs[2].ReasoningContent == "" || freed < 2*len(msgs[2].ReasoningContent) {
-		t.Fatalf("eviction changed its input or freed too little: %d", freed)
+		ag.SetMessages(msgs)
+		ag.SetCompaction(CompactConfig{Auto: true, CtxSize: 24000, Summarize: c.summarize, EvictAtPct: 65,
+			KeepTurns: 2, KeepTools: 8})
+		ag.maybeCompact(context.Background(), Events{})
+		evicted := slices.ContainsFunc(ag.Messages(), func(m llm.Message) bool {
+			return strings.HasPrefix(m.Content, "[output elided")
+		})
+		if evicted != c.evicts {
+			t.Fatalf("%+v: evicted=%v", c, evicted)
+		}
 	}
 }
 

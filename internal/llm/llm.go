@@ -138,6 +138,9 @@ func (c *Client) Model() ModelInfo { return c.info }
 // Endpoint returns the base URL this client calls.
 func (c *Client) Endpoint() string { return c.BaseURL }
 
+// ReplaysReasoning reports whether the steps' reasoning goes back to the server.
+func (c *Client) ReplaysReasoning() bool { return c.reasoning }
+
 type chatRequest struct {
 	Model         string         `json:"model"`
 	Messages      []chatMessage  `json:"messages"`
@@ -146,6 +149,7 @@ type chatRequest struct {
 	MaxTokens     int            `json:"max_tokens,omitempty"`
 	Stream        bool           `json:"stream"`
 	StreamOptions *streamOptions `json:"stream_options,omitempty"`
+	TemplateArgs  map[string]any `json:"chat_template_kwargs,omitempty"`
 }
 
 // streamOptions asks for a final usage-only chunk. Without it a streamed
@@ -167,7 +171,7 @@ type chatMessage struct {
 // wire shape. ProviderState is deliberately not represented here, and user turns
 // with images use multimodal content parts instead of the legacy string content.
 // With reasoning, the steps' reasoning goes back: a model whose own steps show no reasoning stops
-// reasoning. Compaction drops the reasoning of old steps.
+// reasoning.
 func wireMessages(msgs []Message, reasoning bool) []chatMessage {
 	out := make([]chatMessage, 0, len(msgs))
 	for _, m := range msgs {
@@ -244,6 +248,11 @@ func (c *Client) stream(
 		Temperature: temperature,
 		MaxTokens:   c.MaxTokens,
 		Stream:      true,
+	}
+	if c.reasoning {
+		// Qwen's template drops old turns' thinking unless asked, which breaks the server's prompt
+		// cache. The template reads preserve_thinking; Basalt reads preserve_reasoning.
+		reqBody.TemplateArgs = map[string]any{"preserve_thinking": true, "preserve_reasoning": true}
 	}
 	if !c.noUsageOptIn.Load() {
 		reqBody.StreamOptions = &streamOptions{IncludeUsage: true}

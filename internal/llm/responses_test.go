@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -358,7 +359,12 @@ func TestWireMessagesSendsReasoningOnlyWhenAsked(t *testing.T) {
 }
 
 func TestAHostedClientKeepsNoReasoning(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var sent chatRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = chatRequest{}
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Error(err)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hmm\"},\"finish_reason\":\"stop\"}]}\n\n"+
 			"data: [DONE]\n\n")
@@ -373,6 +379,16 @@ func TestAHostedClientKeepsNoReasoning(t *testing.T) {
 		}
 		if (msg.ReasoningContent != "") != self {
 			t.Fatalf("self-hosted=%v kept reasoning %q", self, msg.ReasoningContent)
+		}
+		want := map[string]any{"preserve_thinking": true, "preserve_reasoning": true}
+		if !self {
+			want = nil
+		}
+		if !maps.Equal(sent.TemplateArgs, want) {
+			t.Fatalf("self-hosted=%v sent template args %v", self, sent.TemplateArgs)
+		}
+		if ReplaysReasoning(NewRetrying(&Ref{b: c}, 2)) != self {
+			t.Fatalf("self-hosted=%v: a wrapped client reports the wrong replay", self)
 		}
 	}
 }
