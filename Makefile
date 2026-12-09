@@ -21,7 +21,7 @@ help: ## Show this help
 build: ## Build the binary into bin/
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) $(PKG)
 
-install: ## Install aigem into GOBIN
+install: web ## Build the UI, then install aigem into GOBIN
 	go install -trimpath -ldflags '$(LDFLAGS)' $(PKG)
 
 run: build ## Build and run
