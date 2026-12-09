@@ -18,14 +18,14 @@ const all = [
 describe('treeRows', () => {
   test('subtickets follow their parent, one level deeper', () => {
     expect(treeRows(all, 'all', '', new Set()).map((r) => [r.ticket.id, r.depth])).toEqual([
-      ['TCK-1', 0], ['TCK-2', 1], ['TCK-3', 1], ['TCK-4', 0], ['TCK-5', 0],
+      ['TCK-5', 0], ['TCK-4', 0], ['TCK-1', 0], ['TCK-2', 1], ['TCK-3', 1],
     ])
   })
   test('active hides done and closed, but keeps a parent whose subticket is shown', () => {
-    expect(treeRows(all, 'active', '', new Set()).map((r) => r.ticket.id)).toEqual(['TCK-1', 'TCK-3', 'TCK-4'])
+    expect(treeRows(all, 'active', '', new Set()).map((r) => r.ticket.id)).toEqual(['TCK-4', 'TCK-1', 'TCK-3'])
   })
   test('a collapsed parent hides its subtickets', () => {
-    expect(treeRows(all, 'all', '', new Set(['TCK-1'])).map((r) => r.ticket.id)).toEqual(['TCK-1', 'TCK-4', 'TCK-5'])
+    expect(treeRows(all, 'all', '', new Set(['TCK-1'])).map((r) => r.ticket.id)).toEqual(['TCK-5', 'TCK-4', 'TCK-1'])
   })
   test('the filter matches id and title', () => {
     expect(treeRows(all, 'all', 'old', new Set()).map((r) => r.ticket.id)).toEqual(['TCK-5'])
@@ -48,5 +48,5 @@ test('personMoves mirrors the daemon rules', () => {
 
 test('needs you holds the blocked tickets and the plans in review', () => {
   const more = [...all, t('TCK-6', 'blocked'), t('TCK-7', 'review')]
-  expect(treeRows(more, 'needs', '', new Set()).map((r) => r.ticket.id)).toEqual(['TCK-6', 'TCK-7'])
+  expect(treeRows(more, 'needs', '', new Set()).map((r) => r.ticket.id)).toEqual(['TCK-7', 'TCK-6'])
 })
