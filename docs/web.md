@@ -801,6 +801,12 @@ last sequence it did get, and then **the socket ends**: recovery is to refetch
 over `/api/runs/{id}/events?since=<that sequence>` and dial again, not to keep
 waiting on a stream that has already closed.
 
+The `content` and `reasoning` stream deltas are live-only: they are sent down the socket but
+not kept, so `/events` never returns them. A block of reasoning is kept as one `thought`
+event with its whole text, sent once the block ends; a client replaces the thinking it built
+from deltas with it, so a reconnect mid-thought does not show the text twice. A journal
+written before this reads back with each run of deltas joined into one `thought` event.
+
 Up go the client's operations, one JSON document per frame:
 
 ```json

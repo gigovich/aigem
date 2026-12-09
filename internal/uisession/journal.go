@@ -316,9 +316,24 @@ func ReadJournal(id string, since uint64) ([]Event, error) {
 			// rest of the timeline.
 			continue
 		}
-		if ev.Seq > since {
-			out = append(out, ev)
+		if ev.Seq <= since {
+			continue
 		}
+		// Older journals hold every stream delta. Content is already in the
+		// assistant message and the turn's answer; a run of reasoning is one
+		// thought, kept under its last delta's seq so paging still resumes.
+		switch {
+		case ev.Kind == KindContent:
+			continue
+		case ev.Kind == KindReasoning && len(out) > 0 && out[len(out)-1].Kind == KindThought:
+			last := &out[len(out)-1]
+			last.Text += ev.Text
+			last.Seq = ev.Seq
+			continue
+		case ev.Kind == KindReasoning:
+			ev.Kind = KindThought
+		}
+		out = append(out, ev)
 	}
 	return out, sc.Err()
 }

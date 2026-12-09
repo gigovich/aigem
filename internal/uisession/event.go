@@ -26,6 +26,7 @@ const (
 	KindTurnEnd          Kind = "turn_end"
 	KindContent          Kind = "content"
 	KindReasoning        Kind = "reasoning"
+	KindThought          Kind = "thought" // a whole block of reasoning; deltas are live-only
 	KindAssistantMessage Kind = "assistant_message"
 	KindToolBatch        Kind = "tool_batch"
 	KindToolStart        Kind = "tool_start"

@@ -179,6 +179,7 @@ func (l *Local) Reset() error {
 	// would have beginLocked replay it into the next one's journal, so a fresh
 	// conversation would open with the previous one's transcript above it.
 	l.ring = nil
+	l.thinking.Reset()
 	l.seq = 0
 	if newHooks != nil {
 		l.hooks = boundHooks
@@ -213,6 +214,7 @@ func (l *Local) reopenJournalLocked() {
 	// The in-memory history describes the conversation just replaced, so it is
 	// dropped rather than spliced onto the one being resumed.
 	l.ring = nil
+	l.thinking.Reset()
 	prior, err := ReadJournal(l.id, 0)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return

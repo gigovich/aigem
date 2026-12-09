@@ -115,7 +115,8 @@ func translate(ev uisession.Event) tea.Msg {
 	// user_message and turn_start are the model's own doing - it has already put
 	// a richer line in the timeline than the plain text they carry, and a second
 	// one would double it. tool_batch says which calls were issued together,
-	// which this front-end renders as consecutive lines anyway.
+	// which this front-end renders as consecutive lines anyway. A thought repeats
+	// the reasoning deltas this front-end has already drawn.
 	return nil
 }
 

@@ -154,6 +154,9 @@ type Local struct {
 	seq     uint64
 	ring    []Event
 	ringCap int
+	// thinking holds the reasoning streamed since the last stored event. Deltas
+	// go to subscribers only; the journal and the ring get one KindThought.
+	thinking strings.Builder
 
 	subs   map[string]*subscriber
 	subSeq uint64
@@ -325,6 +328,7 @@ func (l *Local) Close() {
 			l.cancel()
 		}
 		l.failPendingLocked()
+		l.flushThinkingLocked()
 		l.journal.close()
 	}
 	subs := l.subs
@@ -419,18 +423,26 @@ func (l *Local) emit(ev Event) {
 // happen under one lock so no subscriber can see events in an order the journal
 // disagrees with.
 func (l *Local) emitLocked(ev Event) {
+	live := ev.Kind == KindReasoning || ev.Kind == KindContent
+	if ev.Kind == KindReasoning {
+		l.thinking.WriteString(ev.Text)
+	} else if !live && ev.Kind != KindPresence {
+		l.flushThinkingLocked()
+	}
 	l.seq++
 	ev.Seq = l.seq
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
-	// Subscribers get the event whole; what is kept is trimmed, so an oversized
-	// tool result does not sit in memory or ship on every reconnect.
-	kept := l.journalled(ev)
-	l.journal.append(kept)
-	l.ring = append(l.ring, kept)
-	if len(l.ring) > l.ringCap {
-		l.ring = l.ring[len(l.ring)-l.ringCap:]
+	if !live {
+		// Subscribers get the event whole; what is kept is trimmed, so an oversized
+		// tool result does not sit in memory or ship on every reconnect.
+		kept := l.journalled(ev)
+		l.journal.append(kept)
+		l.ring = append(l.ring, kept)
+		if len(l.ring) > l.ringCap {
+			l.ring = l.ring[len(l.ring)-l.ringCap:]
+		}
 	}
 	for _, s := range l.subs {
 		s.Push(ev)
@@ -456,6 +468,17 @@ func (l *Local) emitLocked(ev Event) {
 		default:
 		}
 	}
+}
+
+// flushThinkingLocked stores the reasoning streamed so far as one thought. The
+// buffer is reset before the emit, which is what ends the recursion.
+func (l *Local) flushThinkingLocked() {
+	if l.thinking.Len() == 0 {
+		return
+	}
+	text := l.thinking.String()
+	l.thinking.Reset()
+	l.emitLocked(Event{Kind: KindThought, Text: text})
 }
 
 // Seq is the sequence number of the most recent event, which is what a client

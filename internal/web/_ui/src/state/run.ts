@@ -118,8 +118,10 @@ export function apply(view: RunView, e: RunEvent): RunView {
   view.events.push(e)
   const row = toRow(e)
   const prev = view.rows[view.rows.length - 1]
-  if (row?.thinking && prev?.thinking && prev.event.run_id === e.run_id) {
-    view.rows[view.rows.length - 1] = { ...prev, text: prev.text + row.text }
+  // Streamed reasoning joins into one draft row; the stored thought that ends it
+  // replaces the draft, so a reconnect mid-thought never shows the text twice.
+  if (row?.thinking && prev?.event.kind === EventKind.Reasoning && prev.event.run_id === e.run_id) {
+    view.rows[view.rows.length - 1] = e.kind === EventKind.Thought ? row : { ...prev, text: prev.text + row.text }
   } else if (row) view.rows.push(row)
   const next: RunView = { ...view, seq: Math.max(view.seq, e.seq ?? 0) }
   switch (e.kind) {

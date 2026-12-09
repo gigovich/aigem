@@ -316,6 +316,7 @@ export const EventKind = {
   TurnEnd: 'turn_end',
   Content: 'content',
   Reasoning: 'reasoning',
+  Thought: 'thought',
   AssistantMessage: 'assistant_message',
   ToolBatch: 'tool_batch',
   ToolStart: 'tool_start',

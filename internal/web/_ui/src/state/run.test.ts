@@ -320,3 +320,19 @@ test('thinking streamed a token at a time is one closed row per thought', () => 
     ['Next', true],
   ])
 })
+
+test('a stored thought replaces the streamed draft and stands alone otherwise', () => {
+  const view = applyAll(emptyRun(), [
+    ev(1, EventKind.Reasoning, { text: 'Le' }),
+    ev(2, EventKind.Thought, { text: "Let's look" }),
+    ev(3, EventKind.Thought, { text: 'Then grep' }),
+    ev(4, EventKind.Reasoning, { text: 'Ne' }),
+    ev(5, EventKind.Presence, { clients: [] }),
+    ev(6, EventKind.Thought, { text: 'Next' }),
+  ])
+  expect(view.rows.map((r) => [r.text, r.event.seq])).toEqual([
+    ["Let's look", 2],
+    ['Then grep', 3],
+    ['Next', 6],
+  ])
+})

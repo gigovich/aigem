@@ -26,7 +26,7 @@ export type EventRow = {
   mono: boolean
   /** Wraps and renders Markdown: what a person typed, what the agent said. */
   prose: boolean
-  /** The model's thinking, streamed a token at a time and joined into one closed row. */
+  /** The model's thinking, streamed a token at a time into one closed row, or stored whole as a thought. */
   thinking?: boolean
   /** The event this row came from, for the rows that can be opened. */
   event: RunEvent
@@ -156,6 +156,7 @@ export function toRow(e: RunEvent): EventRow | null {
       if (!e.text?.trim()) return null
       return { ...base, glyph: '', color: MUTED, text: e.text, prose: true }
     case EventKind.Reasoning:
+    case EventKind.Thought:
       return { ...base, glyph: '◇', color: 'var(--agent)', text: e.text ?? '', level: 1, thinking: true }
     case EventKind.ToolStart:
     case EventKind.SubToolStart:

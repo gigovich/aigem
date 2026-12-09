@@ -210,13 +210,13 @@ test('a live event moves the cursor a reconnection resumes from', async () => {
 // A page that came back full is the signal to ask again; this API has no "more"
 // marker. Stopping at the first page loses the middle of a long conversation
 // and then dials the socket from a stale cursor.
-test('pages until the catch-up runs out', async () => {
+test('pages until the catch-up runs out, then hands it over at once', async () => {
   const full = Array.from({ length: 2000 }, (_, i) => event(i + 1))
   const paths = stubFetch((path) => {
     if (!path.includes('/events')) return ok({ id: 'r1', live: true })
     return ok(path.endsWith('since=0') ? full : [event(2001)])
   })
-  const { events, conn } = attach(0)
+  const { events, batches, conn } = attach(0)
   await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
 
   expect(paths.filter((p) => p.includes('/events'))).toEqual([
@@ -224,7 +224,25 @@ test('pages until the catch-up runs out', async () => {
     '/api/runs/r1/events?since=2000',
   ])
   expect(events).toHaveLength(2001)
+  // One batch, so a long history renders once and opens at its end.
+  expect(batches).toHaveLength(1)
   expect(FakeSocket.last.url).toContain('since=2001')
+  conn.close()
+})
+
+// Pages already fetched are not dropped when a later one fails: the cursor has
+// moved past them, so losing them would leave a hole nothing refetches.
+test('a failed page still hands over the pages before it', async () => {
+  const full = Array.from({ length: 2000 }, (_, i) => event(i + 1))
+  stubFetch((path) => {
+    if (!path.includes('/events')) return ok({ id: 'r1', live: true })
+    return path.endsWith('since=0') ? ok(full) : new Response('boom', { status: 500 })
+  })
+  const { batches, conn } = attach(0)
+  await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+
+  expect(batches.map((b) => b.length)).toEqual([2000])
+  expect(FakeSocket.last.url).toContain('since=2000')
   conn.close()
 })
 

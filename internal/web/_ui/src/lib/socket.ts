@@ -99,16 +99,22 @@ export function connectRun(
    * replay is bounded by what the run still remembers.
    */
   const catchUp = async () => {
-    for (;;) {
-      const page = await api.runEvents(id, since, 0)
-      if (page.length === 0) return
-      handlers.onEvents(page)
-      const last = page[page.length - 1]
-      if (!last || last.seq <= since) return
-      since = last.seq
-      // A page that came back full is the signal to ask again; there is no
-      // "more" marker on this API.
-      if (page.length < 2000) return
+    // Handed over at once, so a long history renders one time, already at its end.
+    const got: RunEvent[] = []
+    try {
+      for (;;) {
+        const page = await api.runEvents(id, since, 0)
+        if (page.length === 0) return
+        got.push(...page)
+        const last = page[page.length - 1]
+        if (!last || last.seq <= since) return
+        since = last.seq
+        // A page that came back full is the signal to ask again; there is no
+        // "more" marker on this API.
+        if (page.length < 2000) return
+      }
+    } finally {
+      if (got.length > 0) handlers.onEvents(got)
     }
   }
 
