@@ -153,7 +153,7 @@ func webTicket(v runner.TicketView) web.Ticket {
 		ID: v.ID, Repo: v.Repo, Title: v.Title, Body: v.Body, Status: v.Status, Parent: v.Parent,
 		DependsOn: append([]string{}, v.DependsOn...), By: v.By, Created: v.Created, Updated: v.Updated,
 		Comments: []web.TicketComment{}, Runs: append([]string{}, v.Runs...), Runnable: v.Runnable,
-		MergePending: v.MergePending, AutoPlan: v.AutoPlan, AutoApprove: v.AutoApprove,
+		MergePending: v.MergePending, AutoPlan: v.AutoPlan, AutoApprove: v.AutoApprove, Review: v.Review,
 	}
 	for _, c := range v.Comments {
 		t.Comments = append(t.Comments, web.TicketComment{At: c.At, By: c.By, Text: c.Text})

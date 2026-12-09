@@ -93,6 +93,16 @@ test('the tree shows subtickets under their parent with progress and waits', asy
   expect(screen.queryByText('HTTP endpoint')).not.toBeInTheDocument()
 })
 
+test('a review subticket is tagged Review', async () => {
+  const review = ticket('TCK-5', { title: 'Review: Delete sessions', status: 'ready', parent: 'TCK-1', review: true })
+  await openTickets([...PLAN, review])
+  expect(await screen.findByText('Review: Delete sessions')).toBeInTheDocument()
+  const row = screen.getByText('Review: Delete sessions').closest<HTMLElement>('[role="row"]')!
+  expect(within(row).getByText('Review')).toBeInTheDocument()
+  const other = screen.getByText('HTTP endpoint').closest<HTMLElement>('[role="row"]')!
+  expect(within(other).queryByText('Review')).not.toBeInTheDocument()
+})
+
 test('the collapse button is reached with Tab and works from the keyboard', async () => {
   await openTickets(PLAN)
   const row = screen.getByText('Delete sessions').closest<HTMLElement>('[role="row"]')!

@@ -266,6 +266,11 @@ export function TicketStatusLabel({ ticket }: { ticket: Ticket }) {
   return (
     <span className="text-[0.78125rem] whitespace-nowrap" style={{ color: s.color }}>
       <span aria-hidden="true">{s.icon}</span> {s.label}
+      {ticket.review && (
+        <span className="ml-1.5 rounded-[0.1875rem] border border-line-strong px-1 text-[0.6875rem] text-fg-subtle">
+          Review
+        </span>
+      )}
     </span>
   )
 }

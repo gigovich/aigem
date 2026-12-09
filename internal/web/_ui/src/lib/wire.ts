@@ -155,6 +155,8 @@ export type Ticket = {
   /** Automation settings; a subticket always carries both off. */
   autoPlan?: boolean
   autoApprove?: boolean
+  /** The subticket that reviews the work of the others once they are done. */
+  review?: boolean
 }
 
 export type NewTicket = {

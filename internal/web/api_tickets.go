@@ -71,6 +71,8 @@ type Ticket struct {
 	// subticket always carries both off.
 	AutoPlan    bool `json:"autoPlan"`
 	AutoApprove bool `json:"autoApprove"`
+	// Review marks the subticket that reviews the work of the other subtickets.
+	Review bool `json:"review,omitempty"`
 }
 
 // TicketAttachment is the metadata of one of a ticket's files. MediaType is
