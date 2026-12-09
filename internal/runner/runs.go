@@ -1011,13 +1011,28 @@ func (r *Runs) endSession(id string, final RunStatus) error {
 		r.mu.Unlock()
 		return ErrNoRun
 	case lr.sess == nil:
-		r.mu.Unlock()
 		if final == RunPaused {
+			r.mu.Unlock()
 			// Not live: already paused, or closed and final. Either way there
 			// is no session to stop, and pausing one is a conflict rather than
 			// a silent no-op.
 			return ErrRunState
 		}
+		if lr.rec.Status == RunPaused {
+			// A paused run asked to stop for good: the promise that the
+			// conversation continues is over. There is no session to close -
+			// the pause already saved and detached it - so the record turns
+			// closed here, and a Resume then refuses it as final.
+			lr.rec.Status = RunClosed
+			lr.rec.Updated = r.now()
+			lr.version++
+			r.saveLocked()
+			rec := lr.rec
+			r.mu.Unlock()
+			r.notify(view(rec, nil))
+			return nil
+		}
+		r.mu.Unlock()
 		return ErrRunClosed
 	}
 	r.opening.Add(1)

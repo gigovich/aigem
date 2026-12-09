@@ -109,12 +109,12 @@ func (t *TicketRuns) openPlanner(ctx context.Context, project string, tk TicketV
 	if err != nil {
 		return RunView{}, err
 	}
-	tr := &ticketRun{project: project, ticket: tk.ID, plan: true}
+	tr := &ticketRun{project: project, ticket: tk.ID, plan: true, profile: readOnlyProfile}
 	tr.ctx, tr.cancel = context.WithCancel(context.Background())
 	v, err := t.runs.Create(ctx, RunRequest{
 		Mode: ModeAutonomous, Profile: readOnlyProfile, Title: "Plan " + tk.ID + ": " + tk.Title,
 		ProjectID: project, TicketID: tk.ID, Dir: pl.repo, Tools: t.planTools(tr), Model: t.model(config.RolePlanner),
-		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },
+		OnTurn: t.turnHandler(tr),
 	})
 	if err != nil {
 		tr.cancel()

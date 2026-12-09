@@ -98,7 +98,10 @@ type TicketRuns struct {
 type ticketRun struct {
 	project, ticket, run string
 	// plan marks a planner run: its turn end sends the ticket to review.
-	plan    bool
+	plan bool
+	// profile is the capability profile the run was opened with. The record does not keep
+	// it, so a resume restores what the run had and nothing more.
+	profile string
 	place   ticketPlace
 	summary atomic.Pointer[string]
 	ctx     context.Context
@@ -106,6 +109,14 @@ type ticketRun struct {
 
 	mu   sync.Mutex
 	gone bool
+	// paused marks a run a person paused: its session is stopped but it keeps its
+	// ticket, and a turn end arriving late from the interruption decides nothing.
+	paused bool
+	// gen counts the sessions the run has been driven under. A resume raises
+	// it, so the follow of a session a pause closed - which can still deliver
+	// its late turn end - finds its generation gone and decides nothing of the
+	// resumed run.
+	gen int
 	// continues counts the automatic continues after an empty answer.
 	continues int
 }
@@ -195,13 +206,13 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 	if pv, err := t.projects.Get(project); err == nil && pv.TicketShell() {
 		profile = shellProfile
 	}
-	tr := &ticketRun{project: project, ticket: id, place: pl}
+	tr := &ticketRun{project: project, ticket: id, place: pl, profile: profile}
 	tr.ctx, tr.cancel = context.WithCancel(context.Background())
 	v, err := t.runs.Create(ctx, RunRequest{
 		Mode: ModeAutonomous, Title: id + ": " + tk.Title, ProjectID: project, Model: t.model(config.RoleImplementer),
 		TicketID: id, Worktree: pl.worktree, Branch: pl.branch, Profile: profile,
 		Tools:  []tools.Tool{newTicketDone(tr.record)},
-		OnTurn: func(ev uisession.Event) { t.onTurn(tr, ev) },
+		OnTurn: t.turnHandler(tr),
 	})
 	if err != nil {
 		tr.cancel()
@@ -318,6 +329,163 @@ func (t *TicketRuns) Stop(run string) error {
 		return nil
 	}
 	return err
+}
+
+// Pause stops a ticket run and keeps it resumable: the run keeps its ticket, its worktree and
+// its role, and the turn end the interruption produces decides nothing. The ticket is left in
+// the state it is in - running or planning - so the paused run still owns it and a second run
+// cannot take it over. A run this coordinator does not drive is paused as it is.
+func (t *TicketRuns) Pause(run string) error {
+	tr := t.find(run)
+	if tr == nil {
+		return t.runs.Pause(run)
+	}
+	// Cancel first: a check or a delivery gate in flight stops, and the ticket is
+	// left for the resume instead of being blocked by the interruption. A merge
+	// that has begun is not cancelled - it finishes, and then there is nothing
+	// left to pause.
+	tr.cancel()
+	tr.mu.Lock()
+	if tr.gone {
+		tr.mu.Unlock()
+		// It finished its ticket while this was arriving: the run is closed, and
+		// pausing it is the state conflict the registry reports.
+		return t.runs.Pause(run)
+	}
+	// The flag goes up before the session stops, so the turn end the stop
+	// interrupts finds the run paused and decides nothing.
+	tr.paused = true
+	tr.mu.Unlock()
+	if err := t.runs.Pause(run); err != nil {
+		// The registry refused: the run was not live to pause. When the record
+		// says paused, another pause landed and this flag stays up; otherwise
+		// the run is gone or closing and the flag comes back down.
+		if rec, gerr := t.runs.Get(run); gerr != nil || rec.Status != RunPaused {
+			tr.mu.Lock()
+			tr.paused = false
+			tr.mu.Unlock()
+		}
+		return err
+	}
+	return nil
+}
+
+// resumeText is what a resumed run is told: it continues the ticket, not a new
+// one. The startup scenario is not repeated - the conversation carries it.
+func resumeText(plan bool) string {
+	if plan {
+		return "The run was paused and resumed by a person. Continue planning the ticket from where it " +
+			"stopped; the plan so far is in the conversation. Call plan_done when the plan is ready for review."
+	}
+	return "The run was paused and resumed by a person. Continue the ticket's work from where it " +
+		"stopped; the work so far is in the conversation and the worktree. Call ticket_done when the work is complete."
+}
+
+// Resume brings a paused ticket run back under its own id: the same role, tools,
+// worktree and ticket link, and one new turn that continues the saved conversation
+// instead of replaying the start. A run that no longer drives its ticket - it is
+// done, closed or handed to another run - is not resumed: the run is closed for
+// good and the conflict is reported. A chat run, which no ticket run drives, is
+// resumed with the project's chat tools it was opened with.
+func (t *TicketRuns) Resume(ctx context.Context, run string) (RunView, error) {
+	tr := t.find(run)
+	if tr == nil {
+		rec, err := t.runs.Get(run)
+		if err != nil {
+			return RunView{}, err
+		}
+		if rec.TicketID != "" {
+			// A ticket run the coordinator no longer drives has lost its
+			// place; resuming it would bring a ticket worker back without
+			// its ticket, its role or its tools.
+			return RunView{}, fmt.Errorf("%w: run %s is not driven by the ticket coordinator", ErrRunState, run)
+		}
+		// A chat run comes back with the tools it was opened with: the
+		// project's ticket tools, and none when it had no project.
+		var req RunRequest
+		if rec.ProjectID != "" {
+			req.Tools = t.ChatTools(rec.ProjectID)
+		}
+		return t.runs.Resume(ctx, run, req)
+	}
+	tr.mu.Lock()
+	if tr.gone || !tr.paused {
+		tr.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: run %s is not paused", ErrRunState, run)
+	}
+	tr.mu.Unlock()
+
+	// The ticket must still be this run's to drive, or the run has lost its
+	// right to continue and is closed for good rather than resumed.
+	tk, err := t.tickets.Get(tr.project, tr.ticket)
+	owned := err == nil && lastRun(tk.Ticket, tr.run)
+	if owned && tr.plan {
+		owned = tk.Status == TicketPlanning
+	} else if owned {
+		owned = tk.Status == TicketRunning || tk.Status == TicketBlocked
+	}
+	if !owned {
+		t.discard(run)
+		return RunView{}, fmt.Errorf("%w: run %s no longer drives %s", ErrRunState, run, tr.ticket)
+	}
+
+	// A fresh ctx and a new generation: the pause cancelled the old one, and a
+	// delivery of the resumed run must be able to stop again; the generation
+	// raises so the closed session's late turn end decides nothing of this one.
+	tr.mu.Lock()
+	tr.paused = false
+	tr.gen++
+	tr.ctx, tr.cancel = context.WithCancel(context.Background())
+	tr.mu.Unlock()
+
+	var req RunRequest
+	if tr.plan {
+		req = RunRequest{Profile: tr.profile, Tools: t.planTools(tr)}
+	} else {
+		req = RunRequest{Profile: tr.profile, Tools: []tools.Tool{newTicketDone(tr.record)}}
+	}
+	req.OnTurn = t.turnHandler(tr)
+	v, err := t.runs.Resume(ctx, run, req)
+	if err != nil {
+		// The session could not be rebuilt: the run stays paused, as the
+		// registry leaves it, and the flag goes back up so no turn end is
+		// read as live.
+		tr.mu.Lock()
+		tr.paused = true
+		tr.mu.Unlock()
+		return RunView{}, err
+	}
+	// One new turn, with the saved context: the ticket is not sent again and no
+	// second run id joins it - the turn start finds the ticket already the run's.
+	if err := t.runs.Apply(run, RunOp{Op: OpSubmit, Text: resumeText(tr.plan)}); err != nil {
+		slog.Warn("a resumed ticket run could not be sent on", "run", run, "err", err)
+	}
+	return v, nil
+}
+
+// discard lets go of a paused run that can no longer resume: the record is
+// closed for good and the run's place in the coordinator is gone.
+func (t *TicketRuns) discard(run string) {
+	t.mu.Lock()
+	tr := t.byRun[run]
+	t.mu.Unlock()
+	if tr != nil {
+		tr.mu.Lock()
+		tr.gone = true
+		tr.mu.Unlock()
+	}
+	t.release(run)
+	if err := t.runs.Stop(run); err != nil && !errors.Is(err, ErrRunClosed) &&
+		!errors.Is(err, ErrNoRun) && !errors.Is(err, ErrRunsClosed) {
+		slog.Warn("a run that lost its ticket could not be closed", "run", run, "err", err)
+	}
+}
+
+// find returns the ticket run a coordinator drives, or nil.
+func (t *TicketRuns) find(run string) *ticketRun {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.byRun[run]
 }
 
 // Remove deletes a run; a ticket it drove becomes blocked.
@@ -455,7 +623,18 @@ func (t *TicketRuns) Discard(ctx context.Context, project, name string) error {
 	return gitx.BranchDelete(ctx, repo, "aigem/"+name)
 }
 
-func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
+// turnHandler is the OnTurn closure for the run's session of the moment: it
+// carries the generation the session was opened under, so events of an older
+// session - a pause closed it, yet its follow can deliver a late turn end -
+// are told apart from the live session's.
+func (t *TicketRuns) turnHandler(tr *ticketRun) func(uisession.Event) {
+	tr.mu.Lock()
+	gen := tr.gen
+	tr.mu.Unlock()
+	return func(ev uisession.Event) { t.onTurn(tr, gen, ev) }
+}
+
+func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -467,7 +646,11 @@ func (t *TicketRuns) onTurn(tr *ticketRun, ev uisession.Event) {
 
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if tr.gone {
+	// A paused run decides nothing: the turn end the pause interrupted, or any
+	// other event arriving late, must not deliver, merge, review or continue.
+	// Nor does a resumed run take a word from the session before its pause:
+	// that session's late turn end belongs to a generation that is gone.
+	if tr.gone || tr.paused || gen != tr.gen {
 		return
 	}
 	switch ev.Kind {

@@ -614,6 +614,16 @@ func (f *fixture) ticketRun(run string) *ticketRun {
 	return tr
 }
 
+// turn delivers a simulated turn event to a ticket run, as the session of the
+// moment would: with the generation the run is currently driven under.
+func (f *fixture) turn(tr *ticketRun, ev uisession.Event) {
+	f.t.Helper()
+	tr.mu.Lock()
+	gen := tr.gen
+	tr.mu.Unlock()
+	f.tr.onTurn(tr, gen, ev)
+}
+
 func TestADuplicateTurnEndChangesNothing(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	writeFile(t, f.repo, "scratch.txt", "mine\n")
@@ -630,9 +640,9 @@ func TestADuplicateTurnEndChangesNothing(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.repo, "scratch.txt")); err != nil {
 		t.Fatal(err)
 	}
-	f.tr.onTurn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
+	f.turn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
 	tr.record("Wrote a again.")
-	f.tr.onTurn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
+	f.turn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
 	again, _ := f.tickets.Get(f.project, id)
 	if again.Status != TicketBlocked || len(again.Comments) != 1 {
 		t.Errorf("a duplicate turn end left %s with %d comments", again.Status, len(again.Comments))
@@ -650,7 +660,7 @@ func TestADuplicateTurnEndChangesNothing(t *testing.T) {
 	}
 	head := runGit(t, f.repo, "rev-parse", "main")
 	tr.record("Wrote b again.")
-	f.tr.onTurn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
+	f.turn(tr, uisession.Event{Kind: uisession.KindTurnEnd, Text: "ok"})
 	if again, _ := f.tickets.Get(f.project, merged); len(again.Comments) != 1 {
 		t.Errorf("a duplicate turn end wrote %q", lastComment(again))
 	}
@@ -735,6 +745,247 @@ func TestStoppingDuringAMergeLeavesMainConsistent(t *testing.T) {
 	merged := runGit(t, f.repo, "rev-list", "--count", "main") != "1"
 	if merged != (got.Status == TicketDone) {
 		t.Errorf("main merged = %v, but the ticket is %s", merged, got.Status)
+	}
+}
+
+// A pause stops the turn and keeps the run: its id, its ticket, its worktree and
+// its tools, and the ticket is left running so the paused run still owns it. The
+// resume then continues with exactly one new turn over the saved conversation -
+// not the startup scenario again, and no second run id joining the ticket.
+func TestAPausedTicketRunKeepsItsTicketAndResumesWithOneTurn(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	commitCheck(t, f.repo, "test -f r.txt")
+	id := f.ready("paused mid-turn")
+	f.script.then(hold())
+	v := f.start(id)
+	// The model is inside its reply, so the pause interrupts a turn in flight.
+	waitUntil(t, func() bool { return f.script.left() == 0 })
+
+	if err := f.tr.Pause(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	rv, _ := f.runs.Get(v.ID)
+	if rv.Status != RunPaused || rv.Live || rv.Running {
+		t.Fatalf("run = %+v, want paused and not live", rv)
+	}
+	if rv.ID != v.ID || rv.TicketID != id || rv.Worktree != f.worktree(id) {
+		t.Fatalf("run = %+v, want the same id, ticket and worktree", rv)
+	}
+	got, _ := f.tickets.Get(f.project, id)
+	if got.Status != TicketRunning || len(got.Comments) != 0 {
+		t.Fatalf("ticket = %s with %d comments, want it kept running and untouched", got.Status, len(got.Comments))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if again, _ := f.tickets.Get(f.project, id); len(again.Comments) != 0 {
+		t.Errorf("a late turn end wrote %q to a paused run's ticket", lastComment(again))
+	}
+
+	// The work of the resumed turn: a file, then the ticket's done.
+	f.script.then(edit(filepath.Join(f.worktree(id), "r.txt"), "r\n", done("Done after resume.")), say("ok"))
+	back, err := f.tr.Resume(context.Background(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.ID != v.ID || back.TicketID != id || back.Worktree != f.worktree(id) || !back.Live {
+		t.Fatalf("resumed run = %+v, want the same run live again", back)
+	}
+	got, _ = f.tickets.Get(f.project, id)
+	if got.Status != TicketRunning || !slices.Equal(got.Runs, []string{v.ID}) {
+		t.Errorf("ticket = %s runs %v, want the one paused run still driving it", got.Status, got.Runs)
+	}
+
+	f.idle(v.ID)
+	evs, err := f.runs.Events(v.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	var told []string
+	for _, ev := range evs {
+		switch ev.Kind {
+		case uisession.KindTurnStart:
+			starts++
+		case uisession.KindUserMessage:
+			told = append(told, ev.Text)
+		}
+	}
+	if starts != 2 {
+		t.Errorf("the run had %d turns, want the interrupted one and exactly one resumed", starts)
+	}
+	if len(told) != 2 || !strings.Contains(told[0], "# "+id) || !strings.Contains(told[0], ticketRule) {
+		t.Errorf("the run's conversation = %q, want its own first message kept", told)
+	}
+	if len(told) == 2 && (!strings.Contains(told[1], "paused and resumed") || strings.Contains(told[1], ticketRule)) {
+		t.Errorf("the resume message = %q, want one word of continuation and no replayed start", told[1])
+	}
+
+	got = f.next(id, 0)
+	if got.Status != TicketDone || !strings.HasPrefix(lastComment(got), "Done after resume.") {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+	if runGit(t, f.repo, "show", "main:r.txt") != "r" {
+		t.Error("the resumed run's work did not reach main")
+	}
+	if rv, _ := f.runs.Get(v.ID); rv.Live || rv.Status != RunClosed {
+		t.Errorf("run after the delivery = %+v, want closed", rv)
+	}
+}
+
+// A paused run whose ticket is no longer its to drive - it was finished, or it
+// passed to a new run - is not resumed: the run is closed for good rather than
+// left paused to come back over a ticket that is not its, and the conflict is
+// reported to the caller.
+func TestResumeRefusesATicketThePausedRunNoLongerDrives(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.ready("finished under the pause")
+	f.script.then(hold())
+	v := f.start(id)
+	waitUntil(t, func() bool { return f.script.left() == 0 })
+	if err := f.tr.Pause(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The ticket is finished while the run is paused - by a recovery or another
+	// coordinator, the ways a ticket leaves its paused run.
+	if _, err := f.tickets.Finish(f.project, id, v.ID, TicketDone, "done under the pause", false); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.tr.Resume(ctx, v.ID); !errors.Is(err, ErrRunState) {
+		t.Errorf("Resume after the ticket was finished = %v, want a state conflict", err)
+	}
+	if rv, _ := f.runs.Get(v.ID); rv.Live || rv.Status != RunClosed {
+		t.Errorf("run = %+v, want the run closed for good rather than left paused", rv)
+	}
+	if _, err := f.tr.Resume(ctx, v.ID); !errors.Is(err, ErrRunState) {
+		t.Errorf("a second Resume = %v, want the same state conflict", err)
+	}
+	if got, _ := f.tickets.Get(f.project, id); got.Status != TicketDone || len(got.Comments) != 1 {
+		t.Errorf("ticket = %s with %d comments, want the finish left as it is", got.Status, len(got.Comments))
+	}
+	if runGit(t, f.repo, "rev-list", "--count", "main") != "1" {
+		t.Error("main moved for a run that lost its ticket")
+	}
+
+	// The same refusal when the ticket passed to a new run in between.
+	got := newFixture(t, gitRepo(t, "main"))
+	handed := got.ready("handed over")
+	got.script.then(hold())
+	a := got.start(handed)
+	waitUntil(t, func() bool { return got.script.left() == 0 })
+	if err := got.tr.Pause(a.ID); err != nil {
+		got.t.Fatal(err)
+	}
+	// Stopping lets the ticket go; a person reopens it and a new run takes it.
+	if err := got.tr.Stop(a.ID); err != nil {
+		got.t.Fatal(err)
+	}
+	for _, st := range []string{TicketOpen, TicketReady} {
+		if _, err := got.tickets.Update(got.project, handed, TicketPatch{Status: ptr(st)}); err != nil {
+			got.t.Fatal(err)
+		}
+	}
+	got.script.then(hold())
+	b := got.start(handed)
+	waitUntil(t, func() bool { return got.script.left() == 0 })
+
+	if _, err := got.tr.Resume(ctx, a.ID); !errors.Is(err, ErrRunState) {
+		t.Errorf("Resume after the handover = %v, want a state conflict", err)
+	}
+	if rv, _ := got.runs.Get(a.ID); rv.Live || rv.Status != RunClosed {
+		t.Errorf("the paused run = %+v, want it closed for good", rv)
+	}
+	if rv, _ := got.runs.Get(b.ID); !rv.Live || !rv.Running {
+		t.Errorf("the new run = %+v, want it left working on the ticket", rv)
+	}
+	if tk, _ := got.tickets.Get(got.project, handed); tk.Status != TicketRunning ||
+		!slices.Equal(tk.Runs, []string{a.ID, b.ID}) {
+		t.Errorf("ticket = %s runs %v, want the new run driving it", tk.Status, tk.Runs)
+	}
+}
+
+// A pause during the delivery's check cancels the check: the killed check
+// neither blocks nor merges, and the ticket is left running for the resume.
+// The resumed run then delivers what the interrupted check left in the
+// worktree - the commit that had already been made.
+func TestAPauseDuringTheCheckLeavesTheTicketForResume(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	// The check signals that it began, then sleeps unless the test lets it
+	// through: the pause lands inside the sleep, and the resumed delivery's
+	// check passes at once.
+	began := filepath.Join(t.TempDir(), "check-started")
+	gate := filepath.Join(t.TempDir(), "resume-ok")
+	commitCheck(t, f.repo, "touch "+began+"; [ -f "+gate+" ] || sleep 30")
+	id := f.ready("raced the check")
+	f.script.then(edit(filepath.Join(f.worktree(id), "s.txt"), "s\n", done("Slow.")), say("ok"))
+	v := f.start(id)
+	waitUntil(t, func() bool { return pathExists(began) })
+
+	pausedAt := time.Now()
+	if err := f.tr.Pause(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(pausedAt); took > 10*time.Second {
+		t.Errorf("Pause during a check took %s", took)
+	}
+	got, _ := f.tickets.Get(f.project, id)
+	if got.Status != TicketRunning || len(got.Comments) != 0 {
+		t.Fatalf("ticket = %s %q, want it left running and untouched by the killed check", got.Status, lastComment(got))
+	}
+	if rv, _ := f.runs.Get(v.ID); rv.Status != RunPaused || rv.Live {
+		t.Errorf("run = %+v, want paused", rv)
+	}
+
+	// The resumed run delivers the work the killed check left behind.
+	writeFile(t, filepath.Dir(gate), filepath.Base(gate), "ok\n")
+	f.script.then(done("Done after resume."), say("ok"))
+	if _, err := f.tr.Resume(context.Background(), v.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(v.ID)
+	got = f.next(id, 0)
+	if got.Status != TicketDone || !strings.HasPrefix(lastComment(got), "Done after resume.") {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+	if runGit(t, f.repo, "show", "main:s.txt") != "s" {
+		t.Error("the work committed before the pause did not reach main")
+	}
+}
+
+// A merge that has begun is not cancelled by a pause: it finishes, the ticket
+// is done, and the pause - arriving at a run already closed by the delivery -
+// is the state conflict the registry reports.
+func TestAPauseThatLosesToTheMergeIsAStateConflict(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	marker := filepath.Join(t.TempDir(), "merging")
+	hooks := filepath.Join(f.repo, ".git", "hooks")
+	writeFile(t, hooks, "pre-merge-commit", "#!/bin/sh\ntouch '"+marker+"'\nsleep 2\n")
+	if err := os.Chmod(filepath.Join(hooks, "pre-merge-commit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.repo, "config", "core.hooksPath", hooks)
+	id := f.ready("slow merge under a pause")
+	f.script.then(edit(filepath.Join(f.worktree(id), "m.txt"), "m\n", done("Merged slowly.")), say("ok"))
+	v := f.start(id)
+	waitUntil(t, func() bool { return pathExists(marker) })
+
+	if err := f.tr.Pause(v.ID); !errors.Is(err, ErrRunState) {
+		t.Errorf("Pause during a merge = %v, want a state conflict", err)
+	}
+	got, _ := f.tickets.Get(f.project, id)
+	if got.Status != TicketDone {
+		t.Errorf("ticket = %s, want the merge to have finished it", got.Status)
+	}
+	if rv, _ := f.runs.Get(v.ID); rv.Live || rv.Status != RunClosed {
+		t.Errorf("run = %+v, want closed", rv)
+	}
+	if runGit(t, f.repo, "show", "main:m.txt") != "m" {
+		t.Error("the merge did not reach main")
+	}
+	for _, name := range []string{"MERGE_HEAD", "index.lock"} {
+		if pathExists(filepath.Join(f.repo, ".git", name)) {
+			t.Errorf("%s was left in the main checkout", name)
+		}
 	}
 }
 
