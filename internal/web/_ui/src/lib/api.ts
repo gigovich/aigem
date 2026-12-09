@@ -118,6 +118,14 @@ export const api = {
   stopRun: async (id: string, signal?: AbortSignal) => {
     await send(`/api/runs/${encodeURIComponent(id)}/stop`, { method: 'POST', signal })
   },
+  /** Pause keeps the run resumable: the same id, the same history, not live. */
+  pauseRun: async (id: string, signal?: AbortSignal) => {
+    await send(`/api/runs/${encodeURIComponent(id)}/pause`, { method: 'POST', signal })
+  },
+  /** Resume brings a paused run back under its own id. */
+  resumeRun: async (id: string, signal?: AbortSignal) => {
+    await send(`/api/runs/${encodeURIComponent(id)}/resume`, { method: 'POST', signal })
+  },
   runEvents: (id: string, since = 0, limit = 0, signal?: AbortSignal) =>
     json<RunEvent[]>(
       `/api/runs/${encodeURIComponent(id)}/events${query({ since, limit: limit || undefined })}`,

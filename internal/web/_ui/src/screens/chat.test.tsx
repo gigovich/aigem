@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import * as image from '@/lib/image'
 import { IMAGE_LIMIT } from '@/lib/image'
 import { EventKind } from '@/lib/wire'
-import type { RunEvent } from '@/lib/wire'
+import type { Run, RunEvent } from '@/lib/wire'
 import { refresh } from '@/state/app'
 import { mountApp, RUN } from '@/test/harness'
 
@@ -269,21 +269,160 @@ test('interrupt appears only while a turn is running', async () => {
 })
 
 const CLOSED = { ...RUN, id: 'r-2', title: 'Fix the flaky test', live: false, status: 'closed' }
+/** A paused run: not live, but not finished - the daemon takes it back under its own id. */
+const PAUSED = { ...RUN, id: 'r-3', title: 'Paused midway', status: 'paused', live: false }
+/** The same session as RUN, paused: the state a delete button now appears in. */
+const PAUSED_R1 = { ...RUN, id: 'r-1', status: 'paused', live: false }
 
-test('every session row offers Delete and none offers Close', async () => {
-  await mountApp({ runs: [RUN, CLOSED] })
+test('the three session states offer exactly their own buttons', async () => {
+  await mountApp({ runs: [RUN, PAUSED, CLOSED] })
 
   const list = await screen.findByRole('list', { name: 'Sessions' })
-  await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2))
-  expect(within(list).getByRole('button', { name: 'Delete Rotate the signing keys' })).toBeInTheDocument()
-  expect(within(list).getByRole('button', { name: 'Delete Fix the flaky test' })).toBeInTheDocument()
+  await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(3))
   expect(within(list).queryByRole('button', { name: /^Close / })).not.toBeInTheDocument()
+
+  const rowOf = (title: string) => within(list).getByText(title).closest('li')!
+
+  // Live: pause only. The trash shows up once the pause is confirmed, not before.
+  const live = rowOf('Rotate the signing keys')
+  expect(within(live).getByRole('button', { name: 'Pause Rotate the signing keys' })).toBeInTheDocument()
+  expect(within(live).queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument()
+  expect(within(live).queryByRole('button', { name: /^Resume / })).not.toBeInTheDocument()
+
+  // Paused: the label, the way back, and the red trash.
+  const paused = rowOf('Paused midway')
+  expect(within(paused).getByText('paused')).toBeInTheDocument()
+  expect(within(paused).getByRole('button', { name: 'Resume Paused midway' })).toBeInTheDocument()
+  expect(within(paused).getByRole('button', { name: 'Delete Paused midway' })).toBeInTheDocument()
+  expect(within(paused).queryByRole('button', { name: /^Pause / })).not.toBeInTheDocument()
+
+  // Closed for good: the trash, and nothing else.
+  const closed = rowOf('Fix the flaky test')
+  expect(within(closed).getByRole('button', { name: 'Delete Fix the flaky test' })).toBeInTheDocument()
+  expect(within(closed).queryByRole('button', { name: /^Pause |^Resume / })).not.toBeInTheDocument()
+})
+
+// The row's own id is the one acted on - not the selection's - and the trash
+// arrives with the pause, once the daemon has answered, never with the click.
+test('pausing and resuming acts on the pressed row and follows the server', async () => {
+  const user = userEvent.setup()
+  let runs: Run[] = [RUN, { ...RUN, id: 'r-2', title: 'The other one' }]
+  const h = await mountApp({
+    runs,
+    path: '/chat/r-1',
+    routes: {
+      'GET /api/runs': () => new Response(JSON.stringify(runs), { status: 200 }),
+      'POST /api/runs/r-2/pause': () => {
+        runs = runs.map((r) => (r.id === 'r-2' ? { ...r, live: false, status: 'paused' } : r))
+        return new Response(null, { status: 204 })
+      },
+      'POST /api/runs/r-2/resume': () => {
+        runs = runs.map((r) => (r.id === 'r-2' ? { ...r, live: true, status: 'open' } : r))
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+
+  const list = await screen.findByRole('list', { name: 'Sessions' })
+  const other = () => within(list).getByText('The other one').closest('li')!
+
+  await user.click(within(other()).getByRole('button', { name: 'Pause The other one' }))
+  await waitFor(() =>
+    expect(h.sent.some((s) => s.method === 'POST' && s.path === '/api/runs/r-2/pause')).toBe(true),
+  )
+  await waitFor(() => {
+    const row = other()
+    expect(within(row).getByRole('button', { name: 'Resume The other one' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Delete The other one' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: /^Pause / })).not.toBeInTheDocument()
+    expect(within(row).getByText('paused')).toBeInTheDocument()
+  })
+  // Nothing navigated, and the open conversation never moved.
+  expect(window.location.pathname).toBe('/chat/r-1')
+  expect(h.sent.some((s) => s.path === '/api/runs/r-1/pause')).toBe(false)
+
+  await user.click(within(list).getByRole('button', { name: 'Resume The other one' }))
+  await waitFor(() =>
+    expect(h.sent.some((s) => s.method === 'POST' && s.path === '/api/runs/r-2/resume')).toBe(true),
+  )
+  await waitFor(() => {
+    const row = other()
+    expect(within(row).getByRole('button', { name: 'Pause The other one' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument()
+  })
+  expect(window.location.pathname).toBe('/chat/r-1')
+})
+
+// A refusal is the daemon's sentence to show and a list to re-read: the row
+// keeps offering what the run really is, and the press can be made again.
+test('a refused pause says why, re-reads the list, and can be tried again', async () => {
+  const user = userEvent.setup()
+  let runs: Run[] = [RUN]
+  let refuse = true
+  const h = await mountApp({
+    runs,
+    path: '/chat/r-1',
+    routes: {
+      'GET /api/runs': () => new Response(JSON.stringify(runs), { status: 200 }),
+      'POST /api/runs/r-1/pause': () => {
+        if (refuse) return new Response('the run is not live, so there is nothing to pause', { status: 409 })
+        runs = [{ ...RUN, live: false, status: 'paused' }]
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+
+  const list = await screen.findByRole('list', { name: 'Sessions' })
+  await user.click(within(list).getByRole('button', { name: 'Pause Rotate the signing keys' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('nothing to pause')
+  await waitFor(() =>
+    expect(within(list).getByRole('button', { name: 'Pause Rotate the signing keys' })).toBeEnabled(),
+  )
+
+  refuse = false
+  await user.click(within(list).getByRole('button', { name: 'Pause Rotate the signing keys' }))
+  await waitFor(() =>
+    expect(within(list).getByRole('button', { name: 'Delete Rotate the signing keys' })).toBeInTheDocument(),
+  )
+  expect(h.sent.filter((s) => s.path === '/api/runs/r-1/pause')).toHaveLength(2)
+})
+
+// The request is the moment a second press would race the first: the row's own
+// buttons rest until the daemon has answered, and then follow its answer.
+test('the row buttons rest while a pause is in flight', async () => {
+  const user = userEvent.setup()
+  let runs: Run[] = [RUN]
+  let answer = () => {}
+  const h = await mountApp({
+    runs,
+    path: '/chat/r-1',
+    routes: {
+      'GET /api/runs': () => new Response(JSON.stringify(runs), { status: 200 }),
+      'POST /api/runs/r-1/pause': () => {
+        runs = [{ ...RUN, live: false, status: 'paused' }]
+        return new Promise<Response>((resolve) => (answer = () => resolve(new Response(null, { status: 204 }))))
+      },
+    },
+  })
+
+  const pause = await screen.findByRole('button', { name: 'Pause Rotate the signing keys' })
+  await user.click(pause)
+  await waitFor(() => expect(pause).toBeDisabled())
+  // A second press cannot land while the first is still out.
+  await user.click(pause)
+  expect(h.sent.filter((s) => s.path === '/api/runs/r-1/pause')).toHaveLength(1)
+
+  answer()
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Resume Rotate the signing keys' })).toBeInTheDocument(),
+  )
+  expect(screen.getByRole('button', { name: 'Delete Rotate the signing keys' })).toBeInTheDocument()
 })
 
 // Deleting cannot be undone, so it gets a question first.
 test('deleting a session asks first, then removes the row and leaves its view', async () => {
   const user = userEvent.setup()
-  let runs = [RUN, CLOSED]
+  let runs = [PAUSED_R1, CLOSED]
   const h = await mountApp({
     runs,
     path: '/chat/r-1',
@@ -344,7 +483,7 @@ test('deleting another session keeps the open one and says it is done', async ()
 // Another tab deleted it first: what the person asked for has happened.
 test('a session already deleted elsewhere counts as deleted', async () => {
   const user = userEvent.setup()
-  let runs = [RUN, CLOSED]
+  let runs = [PAUSED_R1, CLOSED]
   await mountApp({
     runs,
     path: '/runs/r-1',
@@ -368,13 +507,13 @@ test('a deleted session leaves the list even when the refresh fails', async () =
   const user = userEvent.setup()
   let deleted = false
   await mountApp({
-    runs: [RUN, CLOSED],
+    runs: [PAUSED_R1, CLOSED],
     path: '/chat/r-1',
     routes: {
       'GET /api/runs': () =>
         deleted
           ? new Response('the daemon is busy', { status: 500 })
-          : new Response(JSON.stringify([RUN, CLOSED]), { status: 200 }),
+          : new Response(JSON.stringify([PAUSED_R1, CLOSED]), { status: 200 }),
       'DELETE /api/runs/r-1': () => {
         deleted = true
         return new Response(null, { status: 204 })
@@ -392,7 +531,7 @@ test('a deleted session leaves the list even when the refresh fails', async () =
 // A list read before the delete that answers after it must not bring the row back.
 test('a deleted session stays gone when an older list answers late', async () => {
   const user = userEvent.setup()
-  let runs = [RUN, CLOSED]
+  let runs = [PAUSED_R1, CLOSED]
   let stale: Promise<Response> | undefined
   let answerStale = () => {}
   await mountApp({
@@ -450,7 +589,7 @@ test('a session deleted in another tab stays gone when an older list answers lat
 test('a failed delete says why and stays where it was', async () => {
   const user = userEvent.setup()
   await mountApp({
-    runs: [RUN],
+    runs: [PAUSED_R1],
     path: '/chat/r-1',
     routes: {
       'DELETE /api/runs/r-1': () => new Response('the daemon is shutting down', { status: 503 }),
@@ -465,7 +604,7 @@ test('a failed delete says why and stays where it was', async () => {
 
 test('cancelling the delete question sends nothing and keeps the row', async () => {
   const user = userEvent.setup()
-  const h = await mountApp({ runs: [RUN], path: '/chat/r-1' })
+  const h = await mountApp({ runs: [PAUSED_R1], path: '/chat/r-1' })
 
   await user.click(await screen.findByRole('button', { name: 'Delete Rotate the signing keys' }))
   const dialog = await screen.findByRole('dialog', { name: 'Delete this session?' })
