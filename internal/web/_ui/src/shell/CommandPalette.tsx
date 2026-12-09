@@ -84,6 +84,13 @@ export function CommandPalette({ matches, query, onQuery, index, onIndex, groupe
 
         <div id="palette-list" role="listbox" aria-label="Commands" className="flex-1 overflow-y-auto p-1.25">
           {withHeaders.map(({ item, header }, i) => {
+            // The section heading is pruned from the accessibility tree, so in
+            // the grouped list the category would be lost to assistive
+            // technology. The aria-label restores it to the option's accessible
+            // name without putting the category back into the visible text.
+            const name = grouped
+              ? `${[item.label, item.hint].filter(Boolean).join(' ')} — ${item.group}`
+              : undefined
             return (
               // Presentational: a listbox owns options, and a wrapper div
               // between them breaks that ownership.
@@ -105,6 +112,7 @@ export function CommandPalette({ matches, query, onQuery, index, onIndex, groupe
                   id={`palette-${item.id}`}
                   role="option"
                   aria-selected={i === index}
+                  aria-label={name}
                   onClick={item.run}
                   onMouseEnter={() => onIndex(i)}
                   className={`flex items-start gap-2.5 rounded-md px-2.25 py-1.75 hover:bg-s0 ${
