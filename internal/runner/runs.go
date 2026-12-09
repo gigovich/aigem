@@ -46,6 +46,13 @@ var (
 	// ErrTooManyRuns is returned once the daemon is holding as many live
 	// conversations as it will.
 	ErrTooManyRuns = errors.New("runner: too many conversations are open")
+	// ErrRunState is returned when a run exists but is not in the state the
+	// operation needs: resuming one that is already live or already paused and
+	// being resumed, pausing one that is not live, or deleting one that is
+	// still live or mid-transition. It is distinct from ErrNoRun, which says
+	// the id is not in the table at all, so a caller can tell "gone" from
+	// "not now".
+	ErrRunState = errors.New("runner: the run is not in the state this operation needs")
 	// ErrNoBlob is returned when nothing was stored beside the journal for that
 	// event: the result was short enough to be journalled whole, the event is
 	// not a tool result at all, the run never had a turn and so has no journal
@@ -73,6 +80,12 @@ type RunStatus string
 const (
 	// RunOpen means the session is live in this daemon.
 	RunOpen RunStatus = "open"
+	// RunPaused means a person paused the run: its session was stopped and its
+	// context saved, but the run may be resumed under its own id. It is durable
+	// and distinct from RunClosed, which is final - a paused run is a promise
+	// that the conversation continues, and loading the table must never turn
+	// one into the other.
+	RunPaused RunStatus = "paused"
 	// RunClosed means the record and its journal remain and the session is gone.
 	RunClosed RunStatus = "closed"
 	// RunRemoved is the status a deleted run is announced with, and the row
@@ -265,10 +278,11 @@ type Runs struct {
 	// the table, so a restarted daemon does not reuse an id its journal still
 	// holds a timeline for.
 	next int
-	// pending counts the Creates that are building a session and have no row
-	// yet. Without it the ceiling below counts only what has finished arriving,
-	// and a client issuing its POSTs in parallel walks straight past it - the
-	// window being exactly the MCP dial and the SessionStart hook.
+	// pending counts the Creates and Resumes that are building a session and
+	// have no live row yet. Without it the ceiling below counts only what has
+	// finished arriving, and a client issuing its POSTs in parallel walks
+	// straight past it - the window being exactly the MCP dial and the
+	// SessionStart hook.
 	pending int
 	closed  bool
 }
@@ -290,6 +304,11 @@ type liveRun struct {
 	// closing is the session Stop has detached and is still closing, so a Remove landing
 	// meanwhile can discard it.
 	closing *Session
+	// resuming marks a row whose session Resume is building outside the lock:
+	// the row is paused and holds no session, yet a resume is on its way, so
+	// operations that would move the row meanwhile are refused and a forced
+	// removal leaves the builder to find its row gone and close what it built.
+	resuming bool
 	// version counts the changes to this row. It exists so that a view built
 	// outside the lock - which is the only way to build one, since it asks the
 	// session questions - can be discarded when the row moved while it was
@@ -303,7 +322,8 @@ type liveRun struct {
 // survive the process, and leaving them marked open would offer a client a
 // socket onto nothing. They are brought to closed here, and the correction is
 // written back, so a daemon that starts and dies again does not have to make it
-// a second time.
+// a second time. Paused runs are the exception: a pause carries no session to
+// lose, so it is kept as it was and stays resumable under its own id.
 func NewRuns(cfg RunsConfig) (*Runs, error) {
 	if cfg.Open == nil {
 		return nil, errors.New("runner: a run registry needs a way to open a session")
@@ -342,7 +362,11 @@ func NewRuns(cfg RunsConfig) (*Runs, error) {
 		if rec.Status == RunRemoved {
 			continue
 		}
-		if rec.Status != RunClosed {
+		// Open means the session went with the process that held it; an unknown
+		// status is corrected the same way. Paused is left alone: it claims no
+		// session, and turning it into closed would take away the resume the
+		// pause was a promise of.
+		if rec.Status != RunClosed && rec.Status != RunPaused {
 			rec.Status = RunClosed
 			rec.Updated = now()
 			stale = true
@@ -875,7 +899,23 @@ func (r *Runs) setModel(id, ref string) {
 // than coming back after a restart. The session is discarded, so no later save
 // writes the conversation back, and the files go after it. A file that cannot
 // be deleted is logged: the run is already gone from every list.
-func (r *Runs) Remove(id string) error {
+//
+// Remove is the forced path the rollback flows use: it discards a live session
+// on purpose. The user-facing removal is RemoveInactive, which refuses a run
+// that is still live or mid-transition.
+func (r *Runs) Remove(id string) error { return r.erase(id, false) }
+
+// RemoveInactive deletes a run that is not live and not mid-transition: the
+// user-facing removal, for the person working through a list of runs. A run
+// that still holds a session, one a Stop or Pause is closing, or one a Resume
+// is building is refused with ErrRunState and nothing about it is touched -
+// the caller retries once the run has settled. That refusal is the point: the
+// pause button and the delete button belong to different states of a run, and
+// a stale tab pressing delete on a running run gets a conflict rather than a
+// discarded conversation.
+func (r *Runs) RemoveInactive(id string) error { return r.erase(id, true) }
+
+func (r *Runs) erase(id string, inactiveOnly bool) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -885,6 +925,12 @@ func (r *Runs) Remove(id string) error {
 	if lr == nil {
 		r.mu.Unlock()
 		return ErrNoRun
+	}
+	if inactiveOnly && (lr.sess != nil || lr.closing != nil || lr.resuming) {
+		// Live, being closed, or being resumed: changing state, so the delete
+		// refuses without side effects rather than racing the move.
+		r.mu.Unlock()
+		return fmt.Errorf("%w: run %s is live or changing state", ErrRunState, id)
 	}
 	order := r.order
 	delete(r.byID, id)
@@ -935,6 +981,25 @@ var betweenDetachAndClose func()
 // Stop ends a run's session the way a daemon restart would: the turn is interrupted, the
 // conversation saved, and the record and its journal stay.
 func (r *Runs) Stop(id string) error {
+	return r.endSession(id, RunClosed)
+}
+
+// Pause stops a live run and keeps it resumable: the turn in flight is
+// interrupted, the conversation is saved, and the record is marked paused
+// rather than closed, so Resume can bring the same run back under its own id.
+//
+// Pausing something that is not live is a state conflict (ErrRunState), not a
+// missing id: a closed run is final, and a paused run is already paused.
+func (r *Runs) Pause(id string) error {
+	return r.endSession(id, RunPaused)
+}
+
+// endSession stops a run's session the way Stop and Pause share: the row is
+// detached under the lock, the session is closed outside it - which interrupts
+// the turn in flight and saves the conversation - and the record is then
+// marked with the given final status. What the two differ in is only that
+// status: RunClosed ends the run, RunPaused keeps it resumable.
+func (r *Runs) endSession(id string, final RunStatus) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -947,6 +1012,12 @@ func (r *Runs) Stop(id string) error {
 		return ErrNoRun
 	case lr.sess == nil:
 		r.mu.Unlock()
+		if final == RunPaused {
+			// Not live: already paused, or closed and final. Either way there
+			// is no session to stop, and pausing one is a conflict rather than
+			// a silent no-op.
+			return ErrRunState
+		}
 		return ErrRunClosed
 	}
 	r.opening.Add(1)
@@ -968,13 +1039,196 @@ func (r *Runs) Stop(id string) error {
 		r.mu.Unlock()
 		return nil
 	}
-	r.markClosedLocked(lr, meta)
+	if final == RunPaused {
+		r.markPausedLocked(lr, meta)
+	} else {
+		r.markClosedLocked(lr, meta)
+	}
 	lr.version++
 	r.saveLocked()
 	rec := lr.rec
 	r.mu.Unlock()
 	r.notify(view(rec, nil))
 	return nil
+}
+
+// Resume brings a paused run back under its own id: the same run record, the
+// same conversation with its history, the same model and root, and a journal
+// whose event sequence continues where the pause left it. The request supplies
+// what only the caller knows - the tools to register and the turn handler -
+// and what the record does not keep (the capability profile). The original
+// prompt is not resent: resuming restores the conversation, and the next
+// message is the client's to send.
+//
+// Resuming anything but a paused run is a state conflict (ErrRunState); a
+// closed run is final. A resume that cannot rebuild its session - the open
+// fails, or the saved conversation will not load - leaves the record paused
+// and returns the error, with nothing held open in the meantime.
+func (r *Runs) Resume(ctx context.Context, id string, req RunRequest) (RunView, error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return RunView{}, ErrRunsClosed
+	}
+	lr := r.byID[id]
+	switch {
+	case lr == nil:
+		r.mu.Unlock()
+		return RunView{}, ErrNoRun
+	case lr.sess != nil:
+		// Already live; there is nothing to resume into.
+		r.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: run %s is live", ErrRunState, id)
+	case lr.rec.Status != RunPaused:
+		r.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: run %s is %s, not paused", ErrRunState, id, lr.rec.Status)
+	case lr.resuming:
+		// A resume is already building this run's session; a second one would
+		// build two and leave one of them attached to nothing.
+		r.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: run %s is already being resumed", ErrRunState, id)
+	}
+	// The ceiling counts what a resume will hold while it builds, exactly as
+	// Create's reservation does, so a resume cannot slip one past the limit.
+	if n := r.liveLocked() + r.pending; n >= maxLiveRuns {
+		r.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: %d are open, and %d is the limit; delete one first",
+			ErrTooManyRuns, n, maxLiveRuns)
+	}
+	rec := lr.rec
+	// The record is the run's identity: mode, project, ticket, worktree, model
+	// and root are what it was opened with, and a resume comes back as itself.
+	// The request carries what the record does not keep - the capability
+	// profile. The tools and the turn handler are wired below, as Create's are.
+	open := RunRequest{
+		Mode:      rec.Mode,
+		Title:     rec.Title,
+		Profile:   req.Profile,
+		ProjectID: rec.ProjectID,
+		TicketID:  rec.TicketID,
+		Worktree:  rec.Worktree,
+		Branch:    rec.Branch,
+		Model:     rec.Model,
+	}
+	if rec.Worktree == "" && rec.Root != "" {
+		open.Dir = rec.Root
+	}
+	if !open.allowed() {
+		r.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: %q with profile %q", ErrRunMode, open.Mode, open.Profile)
+	}
+	lr.resuming = true
+	r.pending++
+	r.opening.Add(1)
+	r.mu.Unlock()
+
+	counted := true
+	uncount := func() {
+		if counted {
+			counted = false
+			r.pending--
+		}
+	}
+	defer func() {
+		r.mu.Lock()
+		uncount()
+		if r.byID[id] == lr {
+			lr.resuming = false
+		}
+		r.mu.Unlock()
+		r.opening.Done()
+	}()
+
+	sess, opened, err := r.open(ctx, open)
+	if err != nil {
+		release(opened.Release)
+		return RunView{}, err
+	}
+	if sess == nil || sess.Local == nil {
+		release(opened.Release)
+		return RunView{}, errors.New("runner: the run was opened without a session")
+	}
+	// The row is checked before the conversation is restored: a removal that
+	// landed while the session was built has already deleted the saved
+	// conversation, so restoring first would report a failed read of a file
+	// that is gone on purpose rather than the run being gone.
+	r.mu.Lock()
+	rowGone := r.closed || r.byID[id] != lr
+	r.mu.Unlock()
+	if rowGone {
+		discardSession(sess, opened.Release)
+		if r.closed {
+			return RunView{}, ErrRunsClosed
+		}
+		return RunView{}, ErrNoRun
+	}
+	// The conversation the pause saved is restored into the new session: its
+	// messages, its id, and its journal, whose event sequence continues from
+	// where it stopped rather than starting over. A run that never had a turn
+	// has no conversation to restore.
+	if rec.SessionID != "" {
+		if _, err := sess.Local.Load(rec.SessionID); err != nil {
+			discardSession(sess, opened.Release)
+			// A removal deletes the saved conversation, so a restore that
+			// cannot read it may be the row going away rather than a fault of
+			// its own: the row is checked again to say which it was.
+			r.mu.Lock()
+			closed, gone := r.closed, r.byID[id] != lr
+			r.mu.Unlock()
+			if gone {
+				if closed {
+					return RunView{}, ErrRunsClosed
+				}
+				return RunView{}, ErrNoRun
+			}
+			return RunView{}, fmt.Errorf("runner: could not restore the conversation of run %s: %w", id, err)
+		}
+	}
+	for _, t := range req.Tools {
+		sess.Tools.Register(t)
+	}
+	// Meta outside the registry lock: it takes the session's own mutex, which
+	// a journal read or write holds for as long as the disk takes, as Close
+	// does it.
+	meta := sess.Local.Meta()
+
+	r.mu.Lock()
+	switch {
+	case r.closed:
+		r.mu.Unlock()
+		discardSession(sess, opened.Release)
+		return RunView{}, ErrRunsClosed
+	case r.byID[id] != lr:
+		// Removed while the session was being built; there is nothing to attach
+		// it to, and what was built is closed rather than leaked.
+		r.mu.Unlock()
+		discardSession(sess, opened.Release)
+		return RunView{}, ErrNoRun
+	}
+	lr.sess, lr.release = sess, opened.Release
+	lr.rec.Status = RunOpen
+	if lr.rec.SessionID == "" {
+		// A run the table came without a conversation for keeps the one the
+		// session was built with, so its journal has a name to be read under.
+		lr.rec.SessionID = meta.ID
+	}
+	lr.rec.Updated = r.now()
+	lr.version++
+	// The row is the count now, as it is in Create: the session it holds is
+	// what the ceiling measures from here on.
+	uncount()
+	lr.resuming = false
+	r.saveLocked()
+	rec = lr.rec
+	r.mu.Unlock()
+
+	r.watch(id, sess)
+	if req.OnTurn != nil {
+		follow(sess, req.OnTurn)
+	}
+	v := view(rec, sess)
+	r.notify(v)
+	return v, nil
 }
 
 // Close shuts the registry down: every live session is saved and closed, and
@@ -1066,6 +1320,21 @@ func (r *Runs) markClosedLocked(lr *liveRun, meta session.Meta) {
 		lr.rec.Title = meta.Title
 	}
 	lr.rec.Status = RunClosed
+	lr.rec.Updated = r.now()
+}
+
+// markPausedLocked records that a row's session was stopped on purpose and may
+// come back: what the session learned about itself is kept, and the status says
+// paused rather than closed, because a pause is a promise that the conversation
+// continues under its own id.
+func (r *Runs) markPausedLocked(lr *liveRun, meta session.Meta) {
+	if meta.ID != "" {
+		lr.rec.SessionID = meta.ID
+	}
+	if meta.Title != "" {
+		lr.rec.Title = meta.Title
+	}
+	lr.rec.Status = RunPaused
 	lr.rec.Updated = r.now()
 }
 
@@ -1255,6 +1524,20 @@ func closeSession(sess *Session, rel func()) {
 		if err := sess.Local.Save(); err != nil {
 			slog.Error("a run's conversation could not be saved", "err", err)
 		}
+	}
+	release(rel)
+}
+
+// discardSession throws a session away without ending it as a conversation:
+// for a session that was built and is being released before it ever carried
+// the run's own messages - a resume whose restore failed, or whose row went -
+// closing and saving would write an empty transcript under the throwaway id
+// the session was built with, a file nothing points at and nothing collects.
+// Discard ends the session and blocks any later save; the environment still
+// gets released.
+func discardSession(sess *Session, rel func()) {
+	if sess != nil && sess.Local != nil {
+		sess.Local.Discard()
 	}
 	release(rel)
 }
