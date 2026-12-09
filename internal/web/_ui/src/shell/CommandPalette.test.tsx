@@ -217,6 +217,41 @@ test('ticket rows lead with their ID and title and open the ticket they name', a
   await waitFor(() => expect(window.location.pathname).toBe('/task/TCK-2'))
 })
 
+// TCK-48 moved the ID and title ahead of "Open ticket", which broke the query
+// that used to narrow two tickets to one: "open ticket TCK-2" matched the hint
+// and left nothing of the ID to match. The action-first text is kept as an
+// alternative match, so the combined query works as it always did.
+test('"open ticket TCK-2" finds the second ticket and excludes the first', async () => {
+  const user = userEvent.setup()
+  await mountApp({
+    meta: { features: { ...META.features, tickets: true } },
+    routes: {
+      '/api/projects/PRJ-0/tickets': () =>
+        new Response(
+          JSON.stringify([
+            ticketFixture('TCK-1', 'Roadmap'),
+            ticketFixture('TCK-2', LONG_TITLE),
+          ]),
+          { status: 200 },
+        ),
+    },
+  })
+  await waitFor(() => expect(store.get().tickets).toHaveLength(2))
+
+  await user.keyboard('{Control>}k{/Control}')
+  await screen.findByRole('dialog', { name: 'Command palette' })
+  await user.keyboard('open ticket tck-2')
+
+  const labels = commands().map((o) => o.textContent ?? '')
+  expect(labels.some((l) => l.includes('TCK-2 ·'))).toBe(true)
+  expect(labels.some((l) => l.includes('TCK-1 ·'))).toBe(false)
+
+  const row = commands().find((o) => o.textContent?.includes('TCK-2 ·'))
+  expect(row).toBeDefined()
+  await user.click(row!)
+  await waitFor(() => expect(window.location.pathname).toBe('/task/TCK-2'))
+})
+
 // The section heading says the category once; the compact per-row category is
 // only for the filtered list, where there are no headings to say it.
 test('grouped options do not repeat their section heading', async () => {
