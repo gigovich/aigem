@@ -99,6 +99,11 @@ type ticketRun struct {
 	project, ticket, run string
 	// plan marks a planner run: its turn end sends the ticket to review.
 	plan bool
+	// review is the role (config.RolePlanner or config.RoleImplementer) of a run reviewing a
+	// review subticket; confirm marks a planner run deciding on the implementer's report.
+	review  string
+	confirm bool
+	verdict atomic.Pointer[reviewVerdict]
 	// profile is the capability profile the run was opened with. The record does not keep
 	// it, so a resume restores what the run had and nothing more.
 	profile string
@@ -192,6 +197,10 @@ func (t *TicketRuns) Start(ctx context.Context, project, id string) (RunView, er
 				return RunView{}, err
 			}
 		}
+	}
+	if tk.Review {
+		return t.openReview(ctx, project, tk.Ticket, config.RolePlanner, false, "",
+			func(run string) (TicketView, error) { return t.tickets.Start(project, id, run) })
 	}
 	pl, err := t.place(ctx, project, tk.Ticket)
 	if err != nil {
@@ -370,10 +379,25 @@ func (t *TicketRuns) Pause(run string) error {
 	return nil
 }
 
+// finishTool is the tool that ends tr's work.
+func finishTool(tr *ticketRun) string {
+	switch {
+	case tr.review == config.RoleImplementer:
+		return "review_report"
+	case tr.review != "":
+		return "review_done"
+	}
+	return "ticket_done"
+}
+
 // resumeText is what a resumed run is told: it continues the ticket, not a new
 // one. The startup scenario is not repeated - the conversation carries it.
-func resumeText(plan bool) string {
-	if plan {
+func resumeText(tr *ticketRun) string {
+	if tr.review != "" {
+		return "The run was paused and resumed by a person. Continue the review from where it stopped; the " +
+			"review so far is in the conversation. Call " + finishTool(tr) + " when the review is complete."
+	}
+	if tr.plan {
 		return "The run was paused and resumed by a person. Continue planning the ticket from where it " +
 			"stopped; the plan so far is in the conversation. Call plan_done when the plan is ready for review."
 	}
@@ -439,9 +463,12 @@ func (t *TicketRuns) Resume(ctx context.Context, run string) (RunView, error) {
 	tr.mu.Unlock()
 
 	var req RunRequest
-	if tr.plan {
+	switch {
+	case tr.review != "":
+		req = RunRequest{Profile: tr.profile, Tools: t.reviewTools(tr)}
+	case tr.plan:
 		req = RunRequest{Profile: tr.profile, Tools: t.planTools(tr)}
-	} else {
+	default:
 		req = RunRequest{Profile: tr.profile, Tools: []tools.Tool{newTicketDone(tr.record)}}
 	}
 	req.OnTurn = t.turnHandler(tr)
@@ -457,7 +484,7 @@ func (t *TicketRuns) Resume(ctx context.Context, run string) (RunView, error) {
 	}
 	// One new turn, with the saved context: the ticket is not sent again and no
 	// second run id joins it - the turn start finds the ticket already the run's.
-	if err := t.runs.Apply(run, RunOp{Op: OpSubmit, Text: resumeText(tr.plan)}); err != nil {
+	if err := t.runs.Apply(run, RunOp{Op: OpSubmit, Text: resumeText(tr)}); err != nil {
 		slog.Warn("a resumed ticket run could not be sent on", "run", run, "err", err)
 	}
 	return v, nil
@@ -688,6 +715,16 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary), planDone(summary, ev))
 			}
 		case tk.Status != TicketRunning:
+		case tr.review != "":
+			verdict := tr.verdict.Swap(nil)
+			switch {
+			case verdict == nil && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
+				t.continueOrBlock(tr, ev)
+			case verdict == nil || ev.Interrupted || ev.Error != "":
+				t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
+			default:
+				t.decideReview(tr, verdict)
+			}
 		case summary == nil && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
 			t.continueOrBlock(tr, ev)
 		case summary == nil || ev.Interrupted || ev.Error != "":
@@ -713,8 +750,8 @@ func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 	}
 	n := tr.continues + 1
 	text := fmt.Sprintf("Automatic continue (%d of %d): this turn stopped before the work was done. Go on from "+
-		"where you stopped and finish the ticket. Call ticket_done when the work is complete.",
-		n, maxAutoContinues)
+		"where you stopped and finish the ticket. Call %s when the work is complete.",
+		n, maxAutoContinues, finishTool(tr))
 	switch err := t.runs.Apply(tr.run, RunOp{Op: OpSubmit, Text: text}); {
 	case err == nil:
 		tr.continues = n
