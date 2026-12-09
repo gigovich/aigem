@@ -130,11 +130,29 @@ func NewRetrying(inner streamer, attempts int) *Retrying {
 	return &Retrying{inner: inner, attempts: attempts, base: defaultRetryBase}
 }
 
-// SetOnRetry installs a callback invoked before each backoff wait. It runs on
-// the streaming goroutine, so it must not block.
 // ReplaysReasoning reports whether the wrapped backend sends the steps' reasoning back.
 func (r *Retrying) ReplaysReasoning() bool { return ReplaysReasoning(r.inner) }
 
+// Model returns the wrapped backend's model, or none when it has no such method.
+func (r *Retrying) Model() ModelInfo {
+	if m, ok := r.inner.(interface{ Model() ModelInfo }); ok {
+		return m.Model()
+	}
+	return ModelInfo{}
+}
+
+// Tokenize counts with the wrapped backend's tokenizer, or answers ErrNoTokenizer.
+func (r *Retrying) Tokenize(ctx context.Context, text string) (int, error) {
+	if t, ok := r.inner.(interface {
+		Tokenize(context.Context, string) (int, error)
+	}); ok {
+		return t.Tokenize(ctx, text)
+	}
+	return 0, ErrNoTokenizer
+}
+
+// SetOnRetry installs a callback invoked before each backoff wait. It runs on
+// the streaming goroutine, so it must not block.
 func (r *Retrying) SetOnRetry(fn func(RetryNotice)) {
 	r.mu.Lock()
 	r.onRetry = fn

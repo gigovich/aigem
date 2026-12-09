@@ -3,6 +3,9 @@ package llm
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -246,5 +249,24 @@ func TestIsTransientErr(t *testing.T) {
 	}
 	if IsTransientErr(nil) {
 		t.Error("nil must not be transient")
+	}
+}
+
+func TestRetryingShowsTheWrappedModelAndTokenizer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"tokens":[1,2,3]}`)
+	}))
+	defer srv.Close()
+	c := NewClient(ClientConfig{BaseURL: srv.URL, Info: ModelInfo{Provider: "p", ID: "m"}, TokenizeURL: srv.URL})
+	r := NewRetrying(&Ref{b: c}, 2)
+	if n, err := r.Tokenize(context.Background(), "a b c"); n != 3 || err != nil {
+		t.Fatalf("Tokenize = %d, %v; want the wrapped client's 3", n, err)
+	}
+	if r.Model().ID != "m" {
+		t.Fatalf("Model = %+v, want the wrapped client's", r.Model())
+	}
+	bare := NewRetrying(&flakyStreamer{}, 2)
+	if _, err := bare.Tokenize(context.Background(), "x"); !errors.Is(err, ErrNoTokenizer) || bare.Model().ID != "" {
+		t.Fatalf("a bare streamer should have no tokenizer and no model: %v", err)
 	}
 }
