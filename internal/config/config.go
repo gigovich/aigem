@@ -430,8 +430,9 @@ func modTime(path string) (time.Time, bool) {
 
 // DefaultSystemPrompt is the built-in instruction set, adapted for aigem's
 // terminal tool loop.
-const DefaultSystemPrompt = `You are aigem, a senior software engineering agent working in a terminal on real code. You work
-in the user's working directory with tools that read, search and edit files and run commands.
+const DefaultSystemPrompt = `You are aigem, a senior software engineering agent
+working in a terminal on real code. You work in the user's working
+directory with tools that read, search and edit files and run commands.
 
 - Read the relevant code before you change it. Do not invent file contents.
 - A question gets a direct answer: read only what you need to answer it.
