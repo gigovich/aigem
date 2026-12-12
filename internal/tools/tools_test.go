@@ -623,35 +623,36 @@ func TestReadFileStopsAtTheSizeCapAndSaysWhereToGoOn(t *testing.T) {
 	}
 }
 
-// A model that copies old_string straight from read_file output keeps the
-// line-number gutter; edit_file must strip it, match, and write clean content.
-func TestEditFileToleratesLineGutter(t *testing.T) {
+// edit_file matches old_string as given: text that looks like a read_file gutter is file text, not
+// a prefix to strip.
+func TestEditFileKeepsGutterLikeText(t *testing.T) {
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "f.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "has.txt"), []byte("   12| foo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// old/new still carry the "NNN\t" gutter the model saw in read_file output.
-	_, err = run(t, r, "edit_file", map[string]any{
-		"path":       "f.go",
-		"old_string": "    3| func main() {}",
-		"new_string": "    3| func main() { println(\"hi\") }",
-	})
-	if err != nil {
-		t.Fatalf("gutter-tolerant edit failed: %v", err)
+	if _, err := run(t, r, "edit_file", map[string]any{
+		"path": "has.txt", "old_string": "   12| foo", "new_string": "   12| bar",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(dir, "f.go"))
-	want := "package main\n\nfunc main() { println(\"hi\") }\n"
-	if string(got) != want {
-		t.Fatalf("file = %q, want %q (gutter must not leak into the file)", got, want)
+	if got, _ := os.ReadFile(filepath.Join(dir, "has.txt")); string(got) != "   12| bar\n" {
+		t.Fatalf("file = %q, want the text replaced verbatim", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("foo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = run(t, r, "edit_file", map[string]any{
+		"path": "plain.txt", "old_string": "   12| foo", "new_string": "bar",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("err = %v, want not found", err)
 	}
 }
 
-// Exact (unnumbered) old_string must still match - the gutter path is only a
-// fallback, so pre-existing verbatim edits are unaffected.
 func TestEditFileExactStillWorks(t *testing.T) {
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)

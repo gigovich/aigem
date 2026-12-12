@@ -81,7 +81,7 @@ func (t *readFile) Name() string       { return "read_file" }
 func (t *readFile) NeedsConfirm() bool { return false }
 func (t *readFile) Description() string {
 	return "Read a UTF-8 text file. Each line is prefixed with its line number and a '| ' marker so you " +
-		"can cite exact path:line; that 'NNN| ' prefix is NOT part of the file, so do not include it in " +
+		"can cite exact path:line; that 'NNN| ' prefix is not part of the file, so do not include it in " +
 		"edit_file old_string (copy only the text after the '| '). Without limit one call returns 300 " +
 		"lines, and never more than about 20 KB; a longer file ends with a note giving the offset to read " +
 		"next, and a longer line is cut. Read only the part you need: grep for the line first, then pass " +
@@ -129,9 +129,7 @@ func (t *readFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	return readLines(string(data), a.Path, a.Offset, a.Limit)
 }
 
-// gutterRe matches the "NNN| " line-number gutter that read_file prepends, so
-// edit_file can tolerate old_string/new_string copied with the gutter still
-// attached (a common model mistake now that read_file numbers its output). The
+// gutterRe matches the "NNN| " line-number gutter that read_file prepends. The
 // separator is "| " rather than a tab so it cannot blur into the tab indentation
 // of the code, which made the model miscount leading tabs and break edits.
 var gutterRe = regexp.MustCompile(`(?m)^ *(\d+)\| `)
@@ -158,9 +156,8 @@ func ShownLines(s string) (first, last int, ok bool) {
 }
 
 // readLines numbers the lines from offset (1-based) on, the way editors and other coding agents
-// present files, so the model can cite exact path:line; edit_file strips the gutter back off when
-// matching (see stripGutter). It stops after limit lines or readChunkBytes and then says where the
-// next read starts. A line longer than the cap is cut.
+// present files, so the model can cite exact path:line. It stops after limit lines or readChunkBytes
+// and then says where the next read starts. A line longer than the cap is cut.
 func readLines(s, path string, offset, limit int) (string, error) {
 	lines := strings.SplitAfter(s, "\n")
 	if lines[len(lines)-1] == "" {
@@ -194,17 +191,6 @@ func readLines(s, path string, offset, limit int) (string, error) {
 	return b.String(), nil
 }
 
-// stripGutter removes a leading line-number gutter from every line, undoing
-// readLines so an old_string/new_string the model copied verbatim from
-// read_file output still matches the real (unnumbered) file content.
-func stripGutter(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, ln := range lines {
-		lines[i] = gutterRe.ReplaceAllString(ln, "")
-	}
-	return strings.Join(lines, "\n")
-}
-
 // ---- write_file ----
 
 type writeFile struct{ r *Registry }
@@ -213,7 +199,7 @@ func (t *writeFile) Name() string       { return "write_file" }
 func (t *writeFile) NeedsConfirm() bool { return true }
 func (t *writeFile) Description() string {
 	return "Create a new file, or completely replace an existing file's contents. " +
-		"The content REPLACES the whole file, so you must pass the entire desired file content. " +
+		"The content replaces the whole file, so pass the full file content. " +
 		"To change part of an existing file, use edit_file instead."
 }
 
@@ -222,7 +208,7 @@ func (t *writeFile) Schema() json.RawMessage {
 		"type":"object",
 		"properties":{
 			"path":{"type":"string","description":"File path relative to the working directory."},
-			"content":{"type":"string","description":"The COMPLETE file content. This overwrites the entire file."}
+			"content":{"type":"string","description":"The full file content. It overwrites the whole file."}
 		},
 		"required":["path","content"]
 	}`)
@@ -265,7 +251,8 @@ func (t *editFile) NeedsConfirm() bool { return true }
 func (t *editFile) Description() string {
 	return "Edit an existing file by replacing an exact text fragment. Prefer this over write_file " +
 		"for changes to existing files. Read the file first and copy old_string verbatim (including " +
-		"indentation and newlines). old_string must be unique unless replace_all is true."
+		"indentation and newlines), without the line-number prefix read_file shows. old_string must be " +
+		"unique unless replace_all is true."
 }
 
 func (t *editFile) Schema() json.RawMessage {
@@ -306,18 +293,7 @@ func (t *editFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 		return "", t.r.fsLookupError("edit", a.Path, false, err)
 	}
 	content := string(data)
-	oldStr, newStr := a.OldString, a.NewString
-	count := strings.Count(content, oldStr)
-	// Fallback: if the exact text is not found but old_string carries read_file's
-	// line-number gutter, strip the gutter from both strings and retry. Exact
-	// matching is tried first, so unnumbered edits are unaffected.
-	if count == 0 {
-		if stripped := stripGutter(oldStr); stripped != oldStr {
-			if c := strings.Count(content, stripped); c > 0 {
-				oldStr, newStr, count = stripped, stripGutter(newStr), c
-			}
-		}
-	}
+	count := strings.Count(content, a.OldString)
 	switch {
 	case count == 0:
 		return "", fmt.Errorf("old_string not found in %q; read the file and copy the exact text "+
@@ -330,7 +306,7 @@ func (t *editFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	if a.ReplaceAll {
 		n = -1
 	}
-	updated := strings.Replace(content, oldStr, newStr, n)
+	updated := strings.Replace(content, a.OldString, a.NewString, n)
 	if err := os.WriteFile(p, []byte(updated), 0o644); err != nil {
 		return "", fsError("write", a.Path, err)
 	}

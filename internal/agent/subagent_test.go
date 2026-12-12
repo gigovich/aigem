@@ -227,7 +227,7 @@ func TestDelegationPromptDescribesTheRegisteredAgents(t *testing.T) {
 	}
 	// The two rules the harness scores, plus the one that keeps an explicit
 	// request from being reasoned away.
-	for _, want := range []string{"SINGLE response", "PER piece", "user ASKS"} {
+	for _, want := range []string{"one response run in parallel", "one task call per piece", "user asks for something"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("delegation prompt lost the %q rule", want)
 		}
