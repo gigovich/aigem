@@ -212,14 +212,7 @@ export function toRow(e: RunEvent): EventRow | null {
         phase: true,
       }
     case EventKind.Todo:
-      return {
-        ...base,
-        glyph: '≡',
-        color: 'var(--primary)',
-        text: 'Plan updated',
-        meta: `${e.todos?.length ?? 0} items`,
-        level: 1,
-      }
+      return null
     case EventKind.BudgetExhausted:
       return {
         ...base,

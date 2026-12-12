@@ -66,12 +66,6 @@ export function Inspector({ content }: { content: InspectorContent }) {
         </div>
       )}
 
-      {content.plan && content.plan.length > 0 && (
-        <>
-          <Rule />
-          <Rows title="Plan" rows={content.plan} fallbackMeta="pending" />
-        </>
-      )}
       {content.list && content.list.length > 0 && (
         <>
           <Rule />
