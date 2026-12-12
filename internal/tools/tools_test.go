@@ -818,21 +818,21 @@ func TestRelToShortensAgainstTheRootAndLeavesEscapesAlone(t *testing.T) {
 	}
 }
 
-func TestReadFileReturns300LinesWithoutALimit(t *testing.T) {
+func TestReadFileReturns2000LinesWithoutALimit(t *testing.T) {
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("x\n", 1000)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("x\n", 5000)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run(t, r, "read_file", map[string]any{"path": "a.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[lines 1-300 of 1000. To read on, call read_file with offset=301;") {
-		t.Fatalf("missing the 300-line note: %q", out[len(out)-120:])
+	if !strings.Contains(out, "[lines 1-2000 of 5000. To read on, call read_file with offset=2001;") {
+		t.Fatalf("missing the 2000-line note: %q", out[len(out)-120:])
 	}
 }
 

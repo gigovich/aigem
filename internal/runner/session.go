@@ -28,7 +28,7 @@ const RetryAttempts = 3
 
 // DefaultCtxSize is the context window assumed for a model that declares none
 // and a caller that names none.
-const DefaultCtxSize = 8192
+const DefaultCtxSize = 131072
 
 // Mode selects the safety policy for a session.
 type Mode string

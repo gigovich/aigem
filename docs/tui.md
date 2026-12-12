@@ -85,11 +85,11 @@ Long sessions are kept inside the context window by a three-stage cascade that e
 context fills. The context window comes from the selected model and follows a `/model` switch;
 `--ctx-size` is only the fallback for a model that advertises none:
 
-1. At `--evict-at-pct` (default 65%) old `read_file` and tool outputs are replaced with an `[output
+1. At `--evict-at-pct` (default 85%) old `read_file` and tool outputs are replaced with an `[output
    elided to save context - re-run <tool> to retrieve it]` placeholder. The tool call itself is
    kept, and the most recent `--compact-keep-tools` results plus the verbatim tail stay intact. Each
    eviction makes a local server read the whole prompt again (about 50 s for qwen), so when the
-   context would still be above 50% (15 points below the trigger) it also drops every older result
+   context would still be above 70% (15 points below the trigger) it also drops every older result
    but the newest, and the next eviction is far off.
 2. The same pass drops any `read_file` output that a later read of the same file covers (the same
    lines or more), and any read of a file edited since.

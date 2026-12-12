@@ -517,6 +517,13 @@ func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
 	}
 }
 
+func TestDefaultCompactConfig(t *testing.T) {
+	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 85, KeepTurns: 20, KeepTools: 20}
+	if got := DefaultCompactConfig(); got != want {
+		t.Fatalf("DefaultCompactConfig() = %+v, want %+v", got, want)
+	}
+}
+
 func TestTheSummaryComesAReserveBelowTheWindowAndTheHardTrimAfterIt(t *testing.T) {
 	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 98304, 128 * 1024, 1 << 20} {
 		evict, summary, fit := ctx*65/100, summaryAt(ctx), fitAt(ctx)

@@ -1023,8 +1023,8 @@ func TestNewSessionRetriesExactlyTheConfiguredNumberOfTimes(t *testing.T) {
 // themselves: a test that compares a value against the constant it came from
 // agrees with every value the constant could take.
 func TestPolicyConstants(t *testing.T) {
-	if runner.DefaultCtxSize != 8192 {
-		t.Fatalf("DefaultCtxSize = %d, want 8192", runner.DefaultCtxSize)
+	if runner.DefaultCtxSize != 131072 {
+		t.Fatalf("DefaultCtxSize = %d, want 131072", runner.DefaultCtxSize)
 	}
 	if runner.RetryAttempts != 3 {
 		t.Fatalf("RetryAttempts = %d, want 3", runner.RetryAttempts)

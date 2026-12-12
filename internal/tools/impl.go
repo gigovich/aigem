@@ -22,9 +22,9 @@ const maxReadBytes = 256 * 1024
 // readChunkBytes caps what one read_file call returns, line numbers included: about 8k tokens.
 const readChunkBytes = 20 * 1024
 
-// defaultReadLines is how many lines read_file returns without a limit: a whole file in one call
-// filled a small model's window in a few dozen reads.
-const defaultReadLines = 300
+// defaultReadLines is how many lines read_file returns without a limit: most files in one call,
+// while readChunkBytes still bounds a call.
+const defaultReadLines = 2000
 
 // Bash output past maxBashBytes keeps its first bashHeadBytes and last bashTailBytes, and the
 // lines of the cut middle that report a failure, up to bashFailBytes.

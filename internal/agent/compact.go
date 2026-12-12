@@ -39,14 +39,14 @@ func summaryAt(ctxSize int) int { return ctxSize - min(max(16*1024, ctxSize*15/1
 func fitAt(ctxSize int) int { return ctxSize - min(max(12*1024, ctxSize/8), ctxSize*15/100) }
 
 // DefaultCompactConfig returns the built-in policy used when no flags override
-// it: aggressive thresholds suited to a slow local model.
+// it: thresholds for a large window.
 func DefaultCompactConfig() CompactConfig {
 	return CompactConfig{
 		Auto:       true,
 		Summarize:  true,
-		EvictAtPct: 65,
-		KeepTurns:  10,
-		KeepTools:  8,
+		EvictAtPct: 85,
+		KeepTurns:  20,
+		KeepTools:  20,
 	}
 }
 
@@ -533,8 +533,8 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		// Protect the recent verbatim tail: only evict results before the boundary.
 		boundary := safeBoundary(a.messages, cfg.KeepTurns)
 		newMsgs, freed := evictToolResults(a.messages, cfg.KeepTools, boundary)
-		// Each eviction makes the server read the whole prompt again (about 50 s on a local qwen),
-		// so it goes on past the recent tool results, all but the newest, until the next one is far off.
+		// Each eviction makes the server read the whole prompt again, so it goes on past the recent tool
+		// results, all but the newest, until the next one is far off.
 		if (used-freed*2/5)*100/cfg.CtxSize > cfg.EvictAtPct-evictDepthPct {
 			newMsgs, freed = evictToolResults(a.messages, 1, boundary)
 		}
