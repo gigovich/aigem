@@ -685,10 +685,12 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 }
 
 // waitForNotice consumes events until a notice matches, failing on the turn
-// ending first rather than waiting for a deadline that would say less.
+// ending first rather than waiting for a deadline that would say less. It then
+// waits for the turn to end, so cleanup never cancels a request in flight.
 func waitForNotice(t *testing.T, d *driver, substr, whenTurnEnds string) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
+	seen := false
 	for {
 		select {
 		case ev, ok := <-d.ch:
@@ -696,9 +698,12 @@ func waitForNotice(t *testing.T, d *driver, substr, whenTurnEnds string) {
 				t.Fatal("the session closed mid-turn")
 			}
 			if ev.Kind == uisession.KindNotice && strings.Contains(ev.Text, substr) {
-				return
+				seen = true
 			}
 			if ev.Kind == uisession.KindTurnEnd {
+				if seen {
+					return
+				}
 				t.Fatal(whenTurnEnds)
 			}
 		case <-deadline:
@@ -873,7 +878,6 @@ func TestSwitchModelUsesWhatTheSessionWasBuiltWith(t *testing.T) {
 	waitForNotice(t, d, "compact",
 		"nothing compacted after the switch: the compaction policy did not follow the "+
 			"session onto the new model's window")
-	waitFor(t, d.ch, uisession.KindTurnEnd)
 
 	reqs := model.requests()
 	if len(reqs) == 0 {
