@@ -518,7 +518,7 @@ func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
 }
 
 func TestDefaultCompactConfig(t *testing.T) {
-	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 75, KeepTurns: 20, KeepTools: 20}
+	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 75, KeepTurns: 10, KeepTools: 4}
 	if got := DefaultCompactConfig(); got != want {
 		t.Fatalf("DefaultCompactConfig() = %+v, want %+v", got, want)
 	}
@@ -526,6 +526,17 @@ func TestDefaultCompactConfig(t *testing.T) {
 		if evict := ctx * want.EvictAtPct / 100; evict >= summaryAt(ctx) {
 			t.Errorf("window %d: default eviction at %d is not below the summary at %d", ctx, evict, summaryAt(ctx))
 		}
+	}
+}
+
+func TestTheDefaultToolTailOfFullReadsFitsBelowTheSummary(t *testing.T) {
+	var tail []llm.Message
+	for i := range DefaultCompactConfig().KeepTools {
+		id := fmt.Sprint("r", i)
+		tail = append(tail, call(id, "read_file", `{"path":"a.go"}`), toolRes(id, "read_file", strings.Repeat("x", 40*1024)))
+	}
+	if got, limit := estimateAll(tail), summaryAt(131072); got >= limit {
+		t.Fatalf("%d full reads estimate %d tokens, not below the summary at %d", len(tail)/2, got, limit)
 	}
 }
 

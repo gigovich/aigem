@@ -45,8 +45,8 @@ func DefaultCompactConfig() CompactConfig {
 		Auto:       true,
 		Summarize:  true,
 		EvictAtPct: 75,
-		KeepTurns:  20,
-		KeepTools:  20,
+		KeepTurns:  10,
+		KeepTools:  4,
 	}
 }
 
