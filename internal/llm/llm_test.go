@@ -8,41 +8,25 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-func TestLoopDetectorTripsOnRepeatedLines(t *testing.T) {
-	var d loopDetector
-	line := "Actually, I'll just ask the user.\n"
-	tripped := false
-	for i := 0; i < repeatLineLimit+2; i++ {
-		if d.feed(line) {
-			tripped = true
-			break
-		}
+func TestRepeatedLinesStreamThrough(t *testing.T) {
+	var stream strings.Builder
+	for range 10 {
+		stream.WriteString("data: {\"choices\":[{\"delta\":{\"content\":\"same line\\n\"}}]}\n\n")
 	}
-	if !tripped {
-		t.Fatal("expected loop detector to trip on repeated identical lines")
+	stream.WriteString("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	got, _, err := parseStream(strings.NewReader(stream.String()), func(StreamEvent) {})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestLoopDetectorIgnoresBlankSeparators(t *testing.T) {
-	var d loopDetector
-	// Same line separated by blank lines should still count as repetition. The
-	// delta carries all 6 repeats, so feed may report the trip on this one call.
-	_ = d.feed("hello\n\nhello\n\nhello\n\nhello\n\nhello\n\nhello\n\n")
-	if !d.tripped {
-		t.Fatal("blank separators should not reset the repeat counter")
+	if n := strings.Count(got.Content, "same line\n"); n != 10 {
+		t.Errorf("got %d lines, want 10", n)
 	}
-}
-
-func TestLoopDetectorAllowsVariedOutput(t *testing.T) {
-	var d loopDetector
-	lines := []string{"one\n", "two\n", "three\n", "four\n", "five\n", "six\n", "seven\n"}
-	for _, l := range lines {
-		if d.feed(l) {
-			t.Fatalf("varied lines should not trip the detector")
-		}
+	if got.FinishReason != "stop" {
+		t.Errorf("FinishReason = %q, want stop", got.FinishReason)
 	}
 }
 

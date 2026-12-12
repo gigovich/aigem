@@ -136,13 +136,8 @@ permissions to `~/.local/state/aigem/sessions/<id>.precompact-<n>.json`, and a
 
 ## Runaway handling
 
-Two guards keep the agent from spinning:
-
-- **Live repetition detection** aborts a response as soon as the model emits the
-  same line about six times in a row - a common "thinking" loop - then forces a
-  final answer.
-- **`--max-tokens`** caps each response, so unbounded generation cannot run
-  forever. A truncated response shows a notice.
+**`--max-tokens`** caps each response, so unbounded generation cannot run
+forever. A truncated response shows a notice.
 
 Interactive turns keep unbounded tool-loop behavior, because a human can press
 `Esc` or `Ctrl+C`. Unattended `-p` turns enforce the

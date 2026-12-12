@@ -434,10 +434,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		a.messages = append(a.messages, withValidArgs(assistant))
 		a.reportUsage(ev)
 
-		if assistant.FinishReason == "repetition" {
-			notice(ev, "detected repeating output - forcing an answer")
-			return a.forceAnswer(ctx, ev)
-		}
 		if assistant.FinishReason == "length" {
 			notice(ev, "response hit the token cap (see --max-tokens); it may be truncated")
 		}
@@ -552,21 +548,6 @@ func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Messa
 		a.served = sent
 	}
 	return msg, err
-}
-
-// forceAnswer asks the model for a final answer with tools disabled, so a loop
-// or step-limit ends with text rather than an error.
-func (a *Agent) forceAnswer(ctx context.Context, ev Events) (string, error) {
-	a.messages = append(a.messages, llm.Message{
-		Role:    llm.RoleUser,
-		Content: "Stop calling tools. Using only what you have already gathered, give your best final answer now.",
-	})
-	assistant, err := a.call(ctx, nil, ev)
-	if err != nil {
-		return "", err
-	}
-	a.messages = append(a.messages, assistant)
-	return assistant.Content, nil
 }
 
 func firstNonEmpty(vals ...string) string {

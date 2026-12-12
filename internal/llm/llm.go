@@ -417,7 +417,6 @@ func parseStream(r io.Reader, onEvent func(StreamEvent)) (Message, Usage, error)
 	// tool calls arrive fragmented across chunks, keyed by index.
 	calls := map[int]*ToolCall{}
 	var order []int
-	var loop loopDetector
 
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -474,12 +473,6 @@ func parseStream(r io.Reader, onEvent func(StreamEvent)) (Message, Usage, error)
 		if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" {
 			onEvent(StreamEvent{Content: ch.Delta.Content, Reasoning: ch.Delta.ReasoningContent})
 		}
-		// Abort early if the model is emitting the same line over and over.
-		if loop.feed(ch.Delta.Content) || loop.feed(ch.Delta.ReasoningContent) {
-			out.FinishReason = "repetition"
-			onEvent(StreamEvent{FinishReason: "repetition"})
-			break
-		}
 		if ch.FinishReason != "" {
 			out.FinishReason = ch.FinishReason
 			onEvent(StreamEvent{FinishReason: ch.FinishReason})
@@ -493,45 +486,4 @@ func parseStream(r io.Reader, onEvent func(StreamEvent)) (Message, Usage, error)
 		out.ToolCalls = append(out.ToolCalls, *calls[idx])
 	}
 	return out, usage, nil
-}
-
-// loopDetector flags runaway generation where the model repeats the same
-// non-empty line many times in a row.
-type loopDetector struct {
-	cur     strings.Builder
-	last    string
-	count   int
-	tripped bool
-}
-
-const repeatLineLimit = 6
-
-// feed consumes a streamed text delta and reports true once the same line has
-// repeated repeatLineLimit times consecutively.
-func (d *loopDetector) feed(s string) bool {
-	if d.tripped || s == "" {
-		return d.tripped
-	}
-	for _, r := range s {
-		if r != '\n' {
-			d.cur.WriteRune(r)
-			continue
-		}
-		line := strings.TrimSpace(d.cur.String())
-		d.cur.Reset()
-		if line == "" {
-			continue
-		}
-		if line == d.last {
-			d.count++
-		} else {
-			d.last = line
-			d.count = 1
-		}
-		if d.count >= repeatLineLimit {
-			d.tripped = true
-			return true
-		}
-	}
-	return false
 }
