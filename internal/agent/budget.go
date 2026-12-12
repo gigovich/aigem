@@ -24,10 +24,6 @@ const (
 // digits matches the numbers in a command's output: timings, counts and dates.
 var digits = regexp.MustCompile(`\d+`)
 
-// repeatWarnAt is the identical call that gets a warning in its result, before the repeat budget
-// stops the turn.
-const repeatWarnAt = 5
-
 // TurnBudget bounds one user turn. Zero fields are disabled, which preserves the existing
 // unbounded interactive behavior unless a front-end opts in. MaxRepeatedToolCalls counts identical
 // calls since the last new edit, and MaxIdleRounds the rounds since the last new edit or command

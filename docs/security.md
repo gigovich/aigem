@@ -60,8 +60,7 @@ Unattended work also carries runaway budgets.
   most 20.
 
 Identical tool calls are counted since the last new edit, so running the same test again after a
-change is not a repeat. The fifth identical call gets a note in its result: its result will not
-change, do something different. The ninth stops the turn.
+change is not a repeat. The ninth identical call stops the turn.
 
 Exhausting a budget ends the turn with a final answer and a notice. The **model-round** and
 **no-progress** caps ask the model for a short wrap-up - what it did and what is left - and return
