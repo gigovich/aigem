@@ -19,8 +19,9 @@ import (
 
 const maxReadBytes = 256 * 1024
 
-// readChunkBytes caps what one read_file call returns, line numbers included: about 8k tokens.
-const readChunkBytes = 20 * 1024
+// readChunkBytes caps what one read_file call returns, line numbers included: about 16k tokens,
+// below the agent's 48 KB tool result clip.
+const readChunkBytes = 40 * 1024
 
 // defaultReadLines is how many lines read_file returns without a limit: most files in one call,
 // while readChunkBytes still bounds a call.
@@ -82,8 +83,8 @@ func (t *readFile) NeedsConfirm() bool { return false }
 func (t *readFile) Description() string {
 	return "Read a UTF-8 text file. Each line is prefixed with its line number and a '| ' marker so you " +
 		"can cite exact path:line; that 'NNN| ' prefix is not part of the file, so do not include it in " +
-		"edit_file old_string (copy only the text after the '| '). Without limit one call returns 300 " +
-		"lines, and never more than about 20 KB; a longer file ends with a note giving the offset to read " +
+		"edit_file old_string (copy only the text after the '| '). Without limit one call returns 2000 " +
+		"lines, and never more than about 40 KB; a longer file ends with a note giving the offset to read " +
 		"next, and a longer line is cut. Read only the part you need: grep for the line first, then pass " +
 		"offset and limit around it. Pass a larger limit to read more at once."
 }
@@ -94,7 +95,7 @@ func (t *readFile) Schema() json.RawMessage {
 		"properties":{
 			"path":{"type":"string","description":"File path relative to the working directory."},
 			"offset":{"type":"integer","description":"First line to read, counted from 1. Default 1."},
-			"limit":{"type":"integer","description":"Lines to read. Default 300; at most about 20 KB."}
+			"limit":{"type":"integer","description":"Lines to read. Default 2000; at most about 40 KB."}
 		},
 		"required":["path"]
 	}`)

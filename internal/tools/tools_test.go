@@ -819,6 +819,9 @@ func TestRelToShortensAgainstTheRootAndLeavesEscapesAlone(t *testing.T) {
 }
 
 func TestReadFileReturns2000LinesWithoutALimit(t *testing.T) {
+	if readChunkBytes != 40*1024 {
+		t.Fatalf("readChunkBytes = %d, want 40 KB", readChunkBytes)
+	}
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
 	if err != nil {

@@ -518,9 +518,14 @@ func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
 }
 
 func TestDefaultCompactConfig(t *testing.T) {
-	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 85, KeepTurns: 20, KeepTools: 20}
+	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 75, KeepTurns: 20, KeepTools: 20}
 	if got := DefaultCompactConfig(); got != want {
 		t.Fatalf("DefaultCompactConfig() = %+v, want %+v", got, want)
+	}
+	for _, ctx := range []int{96 * 1024, 128 * 1024, 256 * 1024, 512 * 1024, 1 << 20} {
+		if evict := ctx * want.EvictAtPct / 100; evict >= summaryAt(ctx) {
+			t.Errorf("window %d: default eviction at %d is not below the summary at %d", ctx, evict, summaryAt(ctx))
+		}
 	}
 }
 

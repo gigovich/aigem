@@ -132,14 +132,14 @@ and `-v` do the same but only as the first argument.
 | Flag                    | Default | What it does                                       |
 | ----------------------- | ------- | -------------------------------------------------- |
 | `--compact-auto`        | `true`  | enable automatic context compaction                |
-| `--evict-at-pct`        | `85`    | context % at which to evict old tool output        |
+| `--evict-at-pct`        | `75`    | context % at which to evict old tool output        |
 | `--compact-keep-turns`  | `20`    | recent messages kept verbatim across summarization |
 | `--compact-keep-tools`  | `20`    | recent tool results kept verbatim during eviction  |
 
 A summary comes when the context is within a reserve of the window (15%, at least 16k tokens,
 at most a quarter; see [the TUI guide](tui.md)), not at a percent you set. The
 `--compact-at-pct` flag and the `compactAtPct` setting are gone: the setting is ignored.
-`aigem web` always evicts at 85% and keeps the last 20 tool results.
+`aigem web` always evicts at 75% and keeps the last 20 tool results.
 
 Subagents and forked skills are never summarized, but they use their parent's context window for
 the hard trim, and for the eviction of old tool output when auto-compaction is on. A

@@ -25,7 +25,7 @@ configured; `open_url` and `browser_action` need the **browser** backend
 specifically, so they are absent when Brave is the provider. `skill` appears only
 when at least one model-invocable skill was discovered.
 
-`read_file` returns 2000 lines per call, or `limit` lines, and never more than about 20 KB, line
+`read_file` returns 2000 lines per call, or `limit` lines, and never more than about 40 KB, line
 numbers included, cut at a line end; a longer line is cut. A longer file ends with
 `[lines 1-N of M. To read on, call read_file with offset=N+1; pass limit for more lines at once.]`,
 and `offset` (first line, from 1) with `limit` (line count) reads just the part needed.
