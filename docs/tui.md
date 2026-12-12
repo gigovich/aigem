@@ -13,7 +13,6 @@
 | `Esc`                        | interrupt the turn (cancels generation and running `bash`) |
 | `Ctrl+O`                     | show/hide tool output (the `⤷` result preview)            |
 | `Ctrl+V`                     | paste, including an image from the clipboard              |
-| `Ctrl+T`                     | show/hide the todo panel                                  |
 | `Shift+Tab`                  | toggle auto mode                                          |
 | `Ctrl+C`                     | quit                                                      |
 

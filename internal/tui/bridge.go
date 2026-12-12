@@ -79,8 +79,6 @@ func translate(ev uisession.Event) tea.Msg {
 		// model switch updates it through the event stream alone - which would hold
 		// for a session that does not run in this process too.
 		return sessionMetaMsg{ctx: ev.Ctx, model: ev.Name}
-	case uisession.KindTodo:
-		return todoUpdateMsg(ev.Todos)
 	case uisession.KindToolStart:
 		return toolStartMsg{name: ev.Name, args: string(ev.Args)}
 	case uisession.KindToolEnd:
