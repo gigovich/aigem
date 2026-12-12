@@ -791,17 +791,10 @@ func TestAnEditStartsTheRepeatCountAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var replies []llm.Message
-	for i := range 5 {
-		replies = append(replies, listDir(fmt.Sprint("a", i)))
-	}
-	replies = append(replies, call("w", "write_file", `{"path":"x.txt","content":"x"}`))
-	for i := range DefaultBudgetMaxRepeatedToolCalls {
-		replies = append(replies, listDir(fmt.Sprint("b", i)))
-	}
-	fc := &scriptClient{replies: append(replies, asst("done"))}
+	fc := &scriptClient{replies: []llm.Message{listDir("a"), listDir("b"),
+		call("w", "write_file", `{"path":"x.txt","content":"x"}`), listDir("c"), listDir("d"), asst("done")}}
 	ag := New(fc, reg, 0.3, nil, "")
-	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: DefaultBudgetMaxRepeatedToolCalls})
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: 2})
 	ans, err := ag.Run(context.Background(), "go", Events{})
 	if err != nil || ans != "done" {
 		t.Fatalf("answer = %q, %v: an edit must start the repeat count again", ans, err)

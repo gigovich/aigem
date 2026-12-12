@@ -460,7 +460,7 @@ func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
 	ctx := WithActivation(context.Background(), agentActivation{parent})
 
 	sub := newCompactAgent(t, &fakeClient{final: validSummary("x")})
-	inheritContextLimit(ctx, sub)
+	inheritLimits(ctx, sub)
 	sub.SetMessages(sample()[1:])
 	before := sub.Messages()
 	sub.maybeCompact(ctx, Events{})

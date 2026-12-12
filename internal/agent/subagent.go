@@ -321,7 +321,7 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 		prompt += "\n\n" + t.project
 	}
 	sub := New(t.client, subReg, t.temp, t.attributedConfirm(def.Name), prompt)
-	inheritContextLimit(ctx, sub)
+	inheritLimits(ctx, sub)
 	if r := HooksFrom(ctx); r != nil {
 		sub.SetHooks(r)
 		sub.subagentType = def.Name
@@ -354,18 +354,20 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	return answer, nil
 }
 
-// inheritContextLimit gives a subagent its parent's context window, so the eviction of old tool
-// output and the hard trim before every model call protect it too, with summarization off.
-func inheritContextLimit(ctx context.Context, sub *Agent) {
+// inheritLimits gives a subagent its parent's context window, so the eviction of old tool output and
+// the hard trim before every model call protect it too, with summarization off. It also gets the
+// parent's repeat budget; the parent's deadline already bounds its time.
+func inheritLimits(ctx context.Context, sub *Agent) {
 	p, ok := ActivationFrom(ctx).(agentActivation)
 	if !ok {
 		return
 	}
 	p.a.mu.Lock()
-	cfg := p.a.compact
+	cfg, repeats := p.a.compact, p.a.budget.MaxRepeatedToolCalls
 	p.a.mu.Unlock()
 	cfg.Summarize = false
 	sub.SetCompaction(cfg)
+	sub.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: repeats})
 }
 
 // attributedConfirm labels a subagent's confirmation requests with the agent

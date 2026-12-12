@@ -390,3 +390,40 @@ func TestASubagentThatOverflowsTwiceFailsToItsParent(t *testing.T) {
 		t.Fatalf("an overflow is retried once after a trim and never by the retry layer, got %d calls", oc.calls)
 	}
 }
+
+// brokenEditFake has the parent delegate once to code-writer, whose model then sends the same failing
+// edit_file until a cap the test sets far above the repeat budget.
+type brokenEditFake struct{ parentTurns, subTurns int }
+
+func (f *brokenEditFake) Stream(_ context.Context, _ []llm.Message, defs []llm.Tool, _ float64,
+	_ func(llm.StreamEvent)) (llm.Message, error) {
+	for _, d := range defs {
+		if d.Function.Name == TaskToolName {
+			f.parentTurns++
+			if f.parentTurns > 1 {
+				return llm.Message{Role: llm.RoleAssistant, Content: "all done"}, nil
+			}
+			return call("t", TaskToolName, `{"agent_type":"code-writer","prompt":"fix it"}`), nil
+		}
+	}
+	f.subTurns++
+	if f.subTurns > 20 {
+		return llm.Message{Role: llm.RoleAssistant, Content: "gave up"}, nil
+	}
+	return call("e", "edit_file", `{"path":"missing.go","old_string":"x","new_string":"y"}`), nil
+}
+
+func TestASubagentInheritsItsParentsRepeatBudget(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &brokenEditFake{}
+	reg.Register(NewTaskTool(fc, reg, 0.3, nil, DefaultSubagents(), ""))
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: 3})
+	ans, err := ag.Run(context.Background(), "go", Events{})
+	if err != nil || ans != "all done" || fc.subTurns != 4 {
+		t.Fatalf("answer = %q, %v, subagent turns = %d, want 4", ans, err, fc.subTurns)
+	}
+}
