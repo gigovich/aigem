@@ -442,6 +442,14 @@ func TestThePlanRuleAsksForEverySectionTheToolChecks(t *testing.T) {
 	}
 }
 
+func TestPlanRuleHasNoSizeLimits(t *testing.T) {
+	for _, s := range []string{"small context", "150"} {
+		if strings.Contains(planRule, s) {
+			t.Errorf("planRule still has %q", s)
+		}
+	}
+}
+
 // autoPlanned plans an auto-approving ticket into "Schema" (TCK-2) and "Handler" waiting for it
 // (TCK-3) with plan_done, and waits for the review.
 func (f *fixture) autoPlanned(id string) RunView {
