@@ -120,8 +120,7 @@ result but the newest, halves the largest message, cuts the largest ones to 70% 
 retries; a second overflow in a row ends the turn.
 
 A reply with neither text nor a tool call (a reasoning model that spent its whole answer on
-thinking) is not taken as the answer: aigem asks once, in the same turn, for one step or the
-final answer.
+thinking) ends the turn with an empty answer.
 
 `/compact [instructions]` summarizes on demand; optional instructions tell the
 model what to preserve. aigem validates the returned `<summary>` structure before
@@ -137,14 +136,13 @@ permissions to `~/.local/state/aigem/sessions/<id>.precompact-<n>.json`, and a
 ## Runaway handling
 
 **`--max-tokens`** caps each response, so unbounded generation cannot run
-forever. A truncated response shows a notice.
+forever. A truncated response shows a `⚠` notice. The cap is not applied on the
+ChatGPT subscription (Responses) backend, because that server rejects the field.
 
 Interactive turns keep unbounded tool-loop behavior, because a human can press
 `Esc` or `Ctrl+C`. Unattended `-p` turns enforce the
 [turn budgets](security.md#turn-budgets), returning `Budget exhausted: ...` when a
 loop exceeds them.
-
-Each guard shows a `⚠` notice when it fires.
 
 ## Rendering and theme
 

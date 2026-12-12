@@ -65,8 +65,9 @@ change is not a repeat. The ninth identical call stops the turn.
 Exhausting a budget ends the turn with a final answer and a notice. The **model-round** and
 **no-progress** caps ask the model for a short wrap-up - what it did and what is left - and return
 that; the others return a `Budget exhausted: ...` status - as does a wrap-up that fails or is
-empty. The status lists the rounds and tool calls of the turn and the last three tool calls. A stop during the wrap-up ends the turn as interrupted. A ticket run that a
-budget stops blocks its ticket (see [runs on tickets](web.md#runs-on-tickets)).
+empty. The status lists the rounds and tool calls of the turn and the last three tool calls. A stop
+during the wrap-up ends the turn as interrupted. A ticket run that a budget stops blocks its ticket
+(see [runs on tickets](web.md#runs-on-tickets)).
 
 ## The filesystem sandbox
 

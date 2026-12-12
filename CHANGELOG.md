@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default system prompt is much shorter, written for current models. A custom
   `~/.config/aigem/SYSTEM.md` still replaces it.
 - Old session journals with plan events still load. Those events are not shown.
+- A reply with only thinking, with no text and no tool call, now ends the turn. aigem no longer
+  asks the model again.
+- Repeated identical tool calls no longer get a warning at the fifth call. The ninth still stops
+  the turn. A subagent or forked skill now shares its parent's repeated-call budget, so it also
+  stops on repeated identical calls.
+- A failing edit can be sent again. The guard that refused an identical failing edit is removed.
+- A reply is no longer cut when it repeats the same line six times.
+- `edit_file` matches exactly the `old_string` it is given. It no longer strips a `read_file`
+  line prefix. Its not-found error says to leave the prefix out.
+- Tool descriptions use plain words instead of capital-letter warnings.
 
 ## [0.7.0] - 2026-11-30
 
