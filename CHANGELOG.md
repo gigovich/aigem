@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The agent no longer keeps a plan. The `todo_write` tool is gone, and so are the plan panel
+  in the web inspector and run screen and the TUI plan sidebar with its Ctrl+T toggle. The
+  autonomous evaluator, which pushed the model to keep going while a plan had open steps, is
+  removed.
+- The default system prompt is much shorter, written for current models. A custom
+  `~/.config/aigem/SYSTEM.md` still replaces it.
+- Old session journals with plan events still load. Those events are not shown.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added
