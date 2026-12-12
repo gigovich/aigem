@@ -297,7 +297,8 @@ func (t *editFile) Run(_ context.Context, args json.RawMessage) (string, error) 
 	switch {
 	case count == 0:
 		return "", fmt.Errorf("old_string not found in %q; read the file and copy the exact text "+
-			"(including whitespace) to replace, without the read_file line prefix (e.g. \"   42| \")", a.Path)
+			"(including whitespace) to replace, without the read_file line prefix (e.g. \"   42| \")",
+			a.Path)
 	case count > 1 && !a.ReplaceAll:
 		return "", fmt.Errorf("old_string occurs %d times in %q; add surrounding context to make it "+
 			"unique, or set replace_all=true", count, a.Path)
