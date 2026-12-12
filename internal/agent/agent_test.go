@@ -533,12 +533,11 @@ func TestAFailedWrapUpLeavesAStatusOfTheTurn(t *testing.T) {
 	}
 	ag := New(roundWrapFailClient{}, reg, 0.3, nil, "")
 	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
-	ag.setTodos([]TodoItem{{Text: "write it", Status: TodoCompleted}, {Text: "test it", Status: TodoInProgress}})
 	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Model rounds: 2, tool calls: 2", "Todo: 1 of 2 done; in progress: test it",
+	for _, want := range []string{"Model rounds: 2, tool calls: 2",
 		"Last tool calls: `list_dir {\"path\":\".\"}`"} {
 		if !strings.Contains(ans, want) {
 			t.Errorf("status lacks %q:\n%s", want, ans)
@@ -1031,5 +1030,60 @@ func TestAResumedSessionDropsCutOffArguments(t *testing.T) {
 	}}}})
 	if got := ag.Messages()[1].ToolCalls[0].Function.Arguments; got != "{}" {
 		t.Fatalf("cut-off arguments kept on resume: %q", got)
+	}
+}
+
+func TestResumedTodoWriteCallGetsUnknownTool(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := llm.ToolCall{ID: "old", Type: "function",
+		Function: llm.FunctionCall{Name: "todo_write", Arguments: `{"todos":[]}`}}
+	ag := New(&scriptedClient{calls: []llm.ToolCall{{ID: "new", Type: "function",
+		Function: llm.FunctionCall{Name: "todo_write", Arguments: `{"todos":[]}`}}}}, reg, 0.3, nil, "sys")
+	ag.SetMessages([]llm.Message{
+		{Role: llm.RoleSystem, Content: "sys"},
+		{Role: llm.RoleUser, Content: "plan it"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}},
+		{Role: llm.RoleTool, ToolCallID: "old", Content: "plan saved"},
+		{Role: llm.RoleAssistant, Content: "ok"},
+	})
+	ans, err := ag.Run(context.Background(), "go on", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "done" {
+		t.Fatalf("answer = %q, want done", ans)
+	}
+	var result string
+	for _, m := range ag.Messages() {
+		if m.Role == llm.RoleTool && m.ToolCallID == "new" {
+			result = m.Content
+		}
+	}
+	if !strings.Contains(result, `unknown tool "todo_write"`) {
+		t.Fatalf("tool result = %q, want the unknown-tool error", result)
+	}
+}
+
+func TestStopStatusWithoutPlan(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(roundWrapFailClient{}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Model rounds", "Last tool calls"} {
+		if !strings.Contains(ans, want) {
+			t.Errorf("status lacks %q:\n%s", want, ans)
+		}
+	}
+	if strings.Contains(ans, "Todo") {
+		t.Errorf("status mentions a plan:\n%s", ans)
 	}
 }

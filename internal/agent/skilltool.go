@@ -122,7 +122,7 @@ func (t *skillTool) runFork(ctx context.Context, s *skill.Skill, body string,
 	skillHooks map[string][]hooks.Matcher) (string, error) {
 	toolNames := normalizeTools(s.AllowedTools)
 	if len(toolNames) == 0 {
-		toolNames = excluding(t.tools.Names(), TodoToolName)
+		toolNames = t.tools.Names()
 	}
 	subReg := t.tools.Subset(excluding(toolNames, SkillToolName))
 

@@ -12,8 +12,6 @@ package uisession
 import (
 	"encoding/json"
 	"time"
-
-	"github.com/gigovich/aigem/internal/agent"
 )
 
 // Kind tags an Event. The values are strings rather than an iota so they stay
@@ -39,7 +37,6 @@ const (
 	KindNotice           Kind = "notice"
 	KindError            Kind = "error"
 	KindUsage            Kind = "usage"
-	KindTodo             Kind = "todo"
 	KindBudgetExhausted  Kind = "budget_exhausted"
 	KindFileChanged      Kind = "file_changed"
 	KindApprovalRequest  Kind = "approval_request"
@@ -92,10 +89,9 @@ type Event struct {
 	// front-end tracks it from the stream instead of asking for it.
 	Ctx int `json:"ctx,omitempty"`
 
-	Round  int              `json:"round,omitempty"`
-	Calls  []Call           `json:"calls,omitempty"`
-	Tokens int              `json:"tokens,omitempty"`
-	Todos  []agent.TodoItem `json:"todos,omitempty"`
+	Round  int    `json:"round,omitempty"`
+	Calls  []Call `json:"calls,omitempty"`
+	Tokens int    `json:"tokens,omitempty"`
 
 	// Images counts the images that came with a user message. The bytes are not
 	// journalled; a front-end that needs them fetches them separately.

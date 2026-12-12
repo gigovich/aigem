@@ -314,10 +314,8 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	if len(toolNames) == 0 {
 		toolNames = readOnlyTools
 	}
-	// excluding TaskToolName prevents a subagent from delegating further;
-	// excluding TodoToolName keeps a subagent from mutating the parent's plan
-	// (the plan tool is bound to the top-level agent).
-	subReg := t.tools.Subset(excluding(excluding(toolNames, TaskToolName), TodoToolName))
+	// excluding TaskToolName prevents a subagent from delegating further.
+	subReg := t.tools.Subset(excluding(toolNames, TaskToolName))
 	prompt := def.Prompt
 	if t.project != "" {
 		prompt += "\n\n" + t.project

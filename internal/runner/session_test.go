@@ -133,10 +133,8 @@ func TestNewSessionRegistersTheAgentsOwnTools(t *testing.T) {
 	if s.Tools != reg {
 		t.Fatal("the session reports a registry it was not built with")
 	}
-	for _, name := range []string{agent.TaskToolName, agent.TodoToolName} {
-		if _, ok := reg.Get(name); !ok {
-			t.Fatalf("expected %s in the registry, got %v", name, reg.Names())
-		}
+	if _, ok := reg.Get(agent.TaskToolName); !ok {
+		t.Fatalf("expected %s in the registry, got %v", agent.TaskToolName, reg.Names())
 	}
 }
 
@@ -645,7 +643,7 @@ func TestSpecContextWindowReachesTheAgent(t *testing.T) {
 
 	d := drive(t, s)
 	// Long enough that the conversation cannot fit the window it was given.
-	if err := s.Local.Submit(strings.Repeat("filler text ", 200), nil); err != nil {
+	if err := s.Local.Submit(strings.Repeat("filler text ", 260), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitForNotice(t, d, "to fit the context window",
@@ -676,8 +674,8 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 
 	d := drive(t, s)
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 	if err := s.Local.Submit("and now the next turn", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -738,13 +736,13 @@ func TestNewSessionTakesOverTheRegistry(t *testing.T) {
 }
 
 // A registry belongs to one conversation. Building a second session on it
-// would rebind the delegation, skill and todo tools to the second agent, so the
+// would rebind the delegation and skill tools to the second agent, so the
 // first session's registry would drive the second session's turns and route its
 // approvals to the wrong clients - with nothing to see.
 func TestNewSessionRefusesARegistryThatAlreadyHasASession(t *testing.T) {
-	_, reg := newEnvAndTools(t, project(t))
+	env, reg := newEnvAndTools(t, project(t))
 
-	first := runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
+	first := runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend(), Agents: env.Agents})
 	t.Cleanup(first.Local.Close)
 
 	defer func() {
@@ -773,8 +771,8 @@ func TestCompactionInheritsTheSessionsContextWindow(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 
 	d := drive(t, s)
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 	if err := s.Local.Submit("and now the next turn", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -852,8 +850,8 @@ func TestSwitchModelUsesWhatTheSessionWasBuiltWith(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 	d := drive(t, s)
 
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 
 	info, err := s.Local.SwitchModel("local/switched-model", false)
 	if err != nil {

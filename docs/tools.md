@@ -17,7 +17,6 @@ The model can call these. All file paths are sandboxed under `--cwd` - see
 | `web_search` | Search current public web results (when configured)           | no           |
 | `open_url`   | Open a URL in the browser backend, return text + links/forms  | no           |
 | `browser_action` | Drive a page: click, type, observe (browser backend only) | no           |
-| `todo_write` | Track a multi-step plan (kept until every item is done)        | no           |
 | `task`       | Delegate to a specialized subagent                            | no           |
 | `skill`      | Invoke a discovered skill                                     | no           |
 

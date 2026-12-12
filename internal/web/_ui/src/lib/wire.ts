@@ -329,7 +329,6 @@ export const EventKind = {
   Notice: 'notice',
   Error: 'error',
   Usage: 'usage',
-  Todo: 'todo',
   BudgetExhausted: 'budget_exhausted',
   FileChanged: 'file_changed',
   ApprovalRequest: 'approval_request',
@@ -354,8 +353,6 @@ export type Approval = {
   options: ApprovalOption[]
 }
 
-export type TodoItem = { text: string; status?: string }
-
 export type Call = { id: string; name: string }
 
 export type PresenceClient = { id: string; kind?: string; label?: string }
@@ -378,7 +375,6 @@ export type RunEvent = {
   round?: number
   calls?: Call[]
   tokens?: number
-  todos?: TodoItem[]
   images?: number
   injected?: boolean
   interrupted?: boolean

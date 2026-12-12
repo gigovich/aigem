@@ -61,7 +61,7 @@ type Events struct {
 	OnContent   func(delta string)
 	OnReasoning func(delta string)
 	// OnAssistantMessage fires when an assistant message is complete and the loop
-	// will run another step (it has tool calls, or the evaluator/Stop hook is
+	// will run another step (it has tool calls, or the Stop hook is
 	// pushing it onward). The UI commits this intermediate text to the timeline
 	// and clears its live preview, so a premature or mid-turn answer does not
 	// linger as the streaming tail beneath later tool output.
@@ -87,8 +87,6 @@ type Events struct {
 	OnBudgetExhausted func(reason string)
 	// OnUsage reports the estimated tokens currently held in context.
 	OnUsage func(tokens int)
-	// OnTodoUpdate reports the model's working plan after each todo_write call.
-	OnTodoUpdate func(todos []TodoItem)
 	// OnAgent* bracket a delegated subagent run; id is the parent task tool
 	// call's ID, used to group the run's nested activity in the UI.
 	OnAgentStart func(id, agent, prompt string)
@@ -132,9 +130,6 @@ type Agent struct {
 	// Skill-scoped hooks active for this turn, owned per agent so a subagent's
 	// skill hooks never leak into a sibling or the parent. Reset each user turn.
 	skillHooks map[string][]hooks.Matcher
-	// todos is the model-maintained working plan, surfaced in the UI and used to
-	// arm the autonomous evaluator. Replaced wholesale by the todo_write tool.
-	todos []TodoItem
 	// failedEdits maps the signature of a file-editing tool call that errored this
 	// turn to its target path, so an identical retry (which cannot succeed - the
 	// file is unchanged) is refused instead of re-run. The path lets a later
@@ -285,7 +280,7 @@ func (a *Agent) SetSystem(prompt string) {
 }
 
 // Reset clears the conversation back to just the system prompt and drops the
-// working plan and per-session state, as if the agent had just started. The
+// per-session state, as if the agent had just started. The
 // live system prompt (including mid-session additions like web-search guidance)
 // is kept.
 func (a *Agent) Reset() {
@@ -296,7 +291,6 @@ func (a *Agent) Reset() {
 		sys = a.messages[0]
 	}
 	a.messages = []llm.Message{sys}
-	a.todos = nil
 	a.sessionID = ""
 	a.compactSeq = 0
 	a.tokCache = nil
@@ -389,11 +383,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		a.skillHooks = map[string][]hooks.Matcher{}
 	}
 	a.mu.Unlock()
-	// A new top-level turn starts fresh: a fully-completed plan from the previous
-	// task is cleared so the sidebar does not carry it over.
-	if a.subagentType == "" && a.clearTodosIfComplete() && ev.OnTodoUpdate != nil {
-		ev.OnTodoUpdate(a.Todos())
-	}
 	// UserPromptSubmit fires only for the top-level agent (a real user prompt).
 	if a.subagentType == "" && a.hooks != nil {
 		dec := a.fireHooks(ctx, hooks.EventUserPromptSubmit, hooks.Input{Prompt: userInput}, ev)
@@ -410,10 +399,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	a.reportUsage(ev)
 
 	stopBlocks := 0
-	autoContinues := 0
 	// An overflow is retried once after a trim, and an empty reply nudged once a turn.
 	overflowed, nudged := false, false
-	lastPlanSig := "" // plan state at the last auto-continue, to detect no progress
 	modelRounds, toolCalls, idleRounds := 0, 0, 0
 	repeatedTools := map[string]int{}
 	seen := map[[sha256.Size]byte]bool{} // edits and command outputs, for progress
@@ -492,40 +479,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			// turn of its own. Keep looping so the model answers it.
 			if a.hasInjected() {
 				continue
-			}
-			// Autonomous evaluator: when an open plan remains and the model stopped
-			// without asking the user, a controller pass decides whether to push it
-			// to keep working. Only the top-level agent self-continues, and only up
-			// to maxAutoContinue times per turn. The plan is re-evaluated only when
-			// it changed since the last push - an unchanged plan means no progress,
-			// so stop instead of paying for another classification.
-			if a.subagentType == "" && autoContinues < maxAutoContinue && a.hasOpenPlan() {
-				if sig := summarizePlan(a.Todos()); sig != lastPlanSig {
-					intent, evalErr := a.evaluate(ctx, assistant.Content)
-					if evalErr != nil {
-						msg := "autonomous evaluator unavailable; stopping with open plan: " + evalErr.Error()
-						notice(ev, msg)
-						assistant.Content = appendStatusLine(assistant.Content, "Evaluator unavailable; stopping with open plan.")
-						a.messages[len(a.messages)-1].Content = assistant.Content
-					} else {
-						switch intent {
-						case intentContinue:
-							autoContinues++
-							lastPlanSig = sig
-							stepDone(ev, assistant.Content)
-							notice(ev, "plan has open steps - continuing")
-							a.messages = append(a.messages,
-								llm.Message{Role: llm.RoleUser, Content: a.continueNudge()})
-							continue
-						case intentDone:
-							// The model reported the task done; reconcile the plan so the
-							// sidebar does not show stale open steps it forgot to close.
-							if a.completeOpenTodos() && ev.OnTodoUpdate != nil {
-								ev.OnTodoUpdate(a.Todos())
-							}
-						}
-					}
-				}
 			}
 			event, in := hooks.EventStop, hooks.Input{}
 			if a.subagentType != "" {
@@ -691,22 +644,6 @@ func (a *Agent) stopStatus(reason string, rounds, calls int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Budget exhausted: %s. I stopped this turn before it could loop indefinitely.\n\n"+
 		"- Model rounds: %d, tool calls: %d this turn\n", reason, rounds, calls)
-	if todos := a.Todos(); len(todos) > 0 {
-		done, now := 0, ""
-		for _, t := range todos {
-			switch t.Status {
-			case TodoCompleted:
-				done++
-			case TodoInProgress:
-				now = t.Text
-			}
-		}
-		fmt.Fprintf(&b, "- Todo: %d of %d done", done, len(todos))
-		if now != "" {
-			fmt.Fprintf(&b, "; in progress: %s", now)
-		}
-		b.WriteString("\n")
-	}
 	if last := a.lastToolCalls(3); len(last) > 0 {
 		b.WriteString("- Last tool calls: " + strings.Join(last, "; ") + "\n")
 	}
@@ -781,14 +718,6 @@ func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds
 	}
 	a.messages = append(a.messages, assistant)
 	return assistant.Content, nil
-}
-
-func appendStatusLine(content, status string) string {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return "[status: " + status + "]"
-	}
-	return content + "\n\n[status: " + status + "]"
 }
 
 // stepDone signals that the current assistant message is final for this step and
@@ -1118,9 +1047,6 @@ func (a *Agent) runToolCall(ctx context.Context, tc llm.ToolCall, callID string,
 		result += "\n\n[PostToolUse hook]: " + post.Reason
 	}
 	result = clipToolResult(result)
-	if name == TodoToolName && ev.OnTodoUpdate != nil {
-		ev.OnTodoUpdate(a.Todos())
-	}
 	if name != TaskToolName && ev.OnToolEnd != nil {
 		ev.OnToolEnd(callID, name, result, err)
 	}

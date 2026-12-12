@@ -20,17 +20,16 @@ var baseReadTools = []string{"read_file", "list_dir", "grep", "fuzzy_find", "web
 var baseWriteTools = []string{"write_file", "edit_file"}
 
 // coreTools are tools every capability profile allows regardless of what else it
-// grants: skill invocation and todo planning. Today neither entry does any work:
+// grants: skill invocation. Today the entry does no work:
 // cmd/aigem/main.go applies Subset(profile.Allow) to a registry holding only the
-// file, shell, search and fetch tools, and registers the skill and todo tools
-// afterwards, while Subset copies a name only if the registry already holds it.
-// The entries are forward protection for the day either tool is registered
-// before the subset is taken. They mirror agent.SkillToolName and
-// agent.TodoToolName; this package cannot import internal/agent (agent imports
-// tools), so the names are literals here and
-// internal/agent/profile_coverage_test.go asserts they stay in step with the
-// constants.
-var coreTools = []string{"skill", "todo_write"}
+// file, shell, search and fetch tools, and registers the skill tool afterwards,
+// while Subset copies a name only if the registry already holds it. The entry is
+// forward protection for the day the tool is registered before the subset is
+// taken. It mirrors agent.SkillToolName; this package cannot import
+// internal/agent (agent imports tools), so the name is a literal here and
+// internal/agent/profile_coverage_test.go asserts it stays in step with the
+// constant.
+var coreTools = []string{"skill"}
 
 // CapabilityProfiles are ordered from least to most permissive. The default for
 // non-interactive use is workspace-write: filesystem edits are possible

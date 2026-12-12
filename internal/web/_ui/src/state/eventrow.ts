@@ -112,6 +112,8 @@ function resultText(e: RunEvent): string {
 
 export function toRow(e: RunEvent): EventRow | null {
   if (SILENT.has(e.kind)) return null
+  // old journals still carry this kind
+  if ((e.kind as string) === 'todo') return null
   const base = {
     key: String(e.seq),
     time: clock(e.time),
@@ -211,8 +213,6 @@ export function toRow(e: RunEvent): EventRow | null {
         text: e.error || e.text || 'Failed',
         phase: true,
       }
-    case EventKind.Todo:
-      return null
     case EventKind.BudgetExhausted:
       return {
         ...base,

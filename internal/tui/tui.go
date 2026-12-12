@@ -41,7 +41,7 @@ import (
 
 // Catppuccin Mocha palette (https://catppuccin.com/palette). cBase is pinned to
 // the mantle shade (not the lighter #1e1e2e base) so the whole frame reads dark
-// and flat; the chat, markdown prose, input box, and plan panel all share it.
+// and flat; the chat, markdown prose, and input box all share it.
 const (
 	cBase     = hexColor("#181825")
 	cMantle   = hexColor("#181825")
@@ -141,7 +141,7 @@ var (
 type contentMsg string
 
 // assistantStepMsg carries a completed intermediate assistant message: text the
-// loop will continue past (tool calls or an evaluator/Stop-hook push). The UI
+// loop will continue past (tool calls or a Stop-hook push). The UI
 // commits it to the timeline and resets the live preview.
 type assistantStepMsg string
 type reasoningMsg string
@@ -1052,8 +1052,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// handleMouse routes mouse events: the wheel scrolls the viewport, a click on the
-// plan panel toggles its collapse, and a left-drag selects text in the chat and
+// handleMouse routes mouse events: the wheel scrolls the viewport and a left-drag selects text in the chat and
 // auto-copies it to the clipboard on release.
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
@@ -2993,7 +2992,7 @@ func (m Model) localWizardView() string {
 }
 
 // newSession discards the current conversation and starts fresh, as if the
-// agent had just been launched: the chat, plan panel, context gauge, and
+// agent had just been launched: the chat, context gauge, and
 // session identity are all cleared. The current session is persisted first so it
 // stays resumable via /resume. The system prompt is rebuilt from the current
 // on-disk project instructions (when a rebuilder is set), so edits to
