@@ -354,12 +354,8 @@ func (e *Env) SystemPromptAt(dir string) (string, []string) {
 	now := time.Now()
 	sp += "\n\n# Current date and time\n\n" +
 		"The current local date and time is " + now.Format("Monday, 2 January 2006, 15:04:05 MST") +
-		" (" + now.Format(time.RFC3339) + "). This is authoritative: it reflects the real clock at the " +
-		"start of this session, which your training data cannot tell you. Treat it as today's date. " +
-		"When you compute any date or duration - ages, deadlines, \"how many days ago\", \"how long until\", " +
-		"weekday of a date, or whether something is past or future - calculate strictly from this value, " +
-		"never from your training cutoff, and never guess the current date. (This value is captured when " +
-		"the prompt is built and refreshed on /new; in a very long session the time of day may have drifted.)"
+		" (" + now.Format(time.RFC3339) + "). Use it for any date or duration; it was taken when this " +
+		"session started."
 	var injected []string
 	if proj := config.ProjectInstructions(dir); proj != "" {
 		sp += "\n\n" + proj

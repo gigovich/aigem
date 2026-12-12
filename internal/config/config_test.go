@@ -152,3 +152,17 @@ func TestInstructionPathsListsOnlyWhatWasInjected(t *testing.T) {
 		t.Fatalf("InstructionPaths = %v, want only the file that was injected", paths)
 	}
 }
+
+func TestDefaultSystemPromptIsLean(t *testing.T) {
+	if n := strings.Count(DefaultSystemPrompt, "\n"); n >= 30 {
+		t.Errorf("prompt has %d lines, want fewer than 30", n)
+	}
+	for _, bad := range []string{"todo_write", "PLAN FIRST", "old_string"} {
+		if strings.Contains(DefaultSystemPrompt, bad) {
+			t.Errorf("prompt contains %q", bad)
+		}
+	}
+	if !strings.Contains(DefaultSystemPrompt, "path:line") {
+		t.Error("prompt does not mention path:line")
+	}
+}
