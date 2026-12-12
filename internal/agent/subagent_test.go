@@ -227,9 +227,17 @@ func TestDelegationPromptDescribesTheRegisteredAgents(t *testing.T) {
 	}
 	// The two rules the harness scores, plus the one that keeps an explicit
 	// request from being reasoned away.
-	for _, want := range []string{"one response run in parallel", "one task call per piece", "user asks for something"} {
+	for _, want := range []string{"one response run in parallel", "one task call per piece", "user asks for something",
+		"never send one call, wait for it, then send the next"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("delegation prompt lost the %q rule", want)
+		}
+	}
+	desc := NewTaskTool(nil, nil, 0, nil, agents, "").Description()
+	for _, want := range []string{"run several independent sub-tasks in parallel, emit", "(e.g. both services)",
+		"not one at a time"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("task tool description lost %q", want)
 		}
 	}
 	// A "do not over-delegate" rule was tried and measured to cost delegation

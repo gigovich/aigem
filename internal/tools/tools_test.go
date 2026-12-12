@@ -648,8 +648,8 @@ func TestEditFileKeepsGutterLikeText(t *testing.T) {
 	_, err = run(t, r, "edit_file", map[string]any{
 		"path": "plain.txt", "old_string": "   12| foo", "new_string": "bar",
 	})
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("err = %v, want not found", err)
+	if err == nil || !strings.Contains(err.Error(), "not found") || !strings.Contains(err.Error(), "line prefix") {
+		t.Fatalf("err = %v, want not found with a hint about the read_file line prefix", err)
 	}
 }
 

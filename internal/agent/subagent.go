@@ -230,8 +230,8 @@ its own context and reports back a summary, so everything it read stays out of t
 	b.WriteString(`- Independent tool calls in one response run in parallel; calls in separate responses run
   one after another. That is true of every tool, not just task, so put calls that should run
   concurrently in one response.
-- To delegate several independent pieces, emit one task call per piece, all in your next
-  response, not one at a time.
+- Once you have decided to delegate several independent pieces, emit one task call per piece, all
+  together in your next response - never send one call, wait for it, then send the next.
 - When the user asks for work to be done "in parallel", the decision is already made for you: one
   task call per target, in one response.`)
 	return b.String()
@@ -269,9 +269,11 @@ func (t *taskTool) Description() string {
 	var b strings.Builder
 	b.WriteString("Delegate a self-contained task to a specialized agent that works in its own " +
 		"context and returns a summary. The sub-agent does not see this conversation, so write a " +
-		"complete, standalone prompt. Task calls in one response run in parallel; calls in separate " +
-		"responses run one after another. If the user asks for parallel work or names several " +
-		"targets, issue one task call per target in one response. Available agents:\n")
+		"complete, standalone prompt. To run several independent sub-tasks in parallel, emit " +
+		"multiple task calls in one response - they run concurrently; calls in separate responses " +
+		"run one after another. If the user asks for parallel work or names multiple targets " +
+		"(e.g. both services), issue one task call per target together in one response, " +
+		"not one at a time. Available agents:\n")
 	for _, d := range t.agents.List() {
 		fmt.Fprintf(&b, "- %s: %s\n", d.Name, d.Description)
 	}
