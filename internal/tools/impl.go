@@ -85,8 +85,7 @@ func (t *readFile) Description() string {
 		"can cite exact path:line; that 'NNN| ' prefix is not part of the file, so do not include it in " +
 		"edit_file old_string (copy only the text after the '| '). Without limit one call returns 2000 " +
 		"lines, and never more than about 40 KB; a longer file ends with a note giving the offset to read " +
-		"next, and a longer line is cut. Read only the part you need: grep for the line first, then pass " +
-		"offset and limit around it. Pass a larger limit to read more at once."
+		"next, and a longer line is cut. Read a whole file in one call, and page on with that offset."
 }
 
 func (t *readFile) Schema() json.RawMessage {
