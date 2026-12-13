@@ -56,6 +56,8 @@ const SILENT = new Set<string>([
   EventKind.Usage,
   EventKind.Presence,
   EventKind.Desync,
+  // old journals still carry this kind
+  'todo',
 ])
 
 /**
@@ -112,8 +114,6 @@ function resultText(e: RunEvent): string {
 
 export function toRow(e: RunEvent): EventRow | null {
   if (SILENT.has(e.kind)) return null
-  // old journals still carry this kind
-  if ((e.kind as string) === 'todo') return null
   const base = {
     key: String(e.seq),
     time: clock(e.time),
