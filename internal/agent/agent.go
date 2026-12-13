@@ -28,9 +28,8 @@ const (
 	maxStopBlocks = 3
 )
 
-// deterministicEditTools are the file-mutating tools whose working call counts as progress.
-// bash is excluded: its progress is judged by its output.
-var deterministicEditTools = map[string]bool{"edit_file": true, "write_file": true}
+// fileEditTools are the file tools whose successful call counts as progress; bash counts by its new output.
+var fileEditTools = map[string]bool{"edit_file": true, "write_file": true}
 
 // streamer is the subset of *llm.Client the agent needs (lets tests inject a fake).
 type streamer interface {
@@ -499,7 +498,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			// Progress is a working edit not made before, or a command output not seen before; the
 			// digits are dropped so that timings in a test's output do not make every run new.
 			name := tc.Function.Name
-			if edit := deterministicEditTools[name]; edit && !strings.HasPrefix(results[i], "error: ") ||
+			if edit := fileEditTools[name]; edit && !strings.HasPrefix(results[i], "error: ") ||
 				name == "bash" {
 				key := sha256.Sum256([]byte(name + "\x00" + tc.Function.Arguments))
 				if !edit {
