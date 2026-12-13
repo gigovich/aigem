@@ -16,6 +16,8 @@ const (
 	// A ticket run's turn: budget stops are not continued, so this is the run's ceiling until a
 	// person replies. The longest successful qwen run took 163 rounds and 29 minutes, and its
 	// longest stretch without an edit 66 rounds (a run without bash has only edits for progress).
+	// In the lean-harness long gate the longest passing run took 110 rounds and 29 minutes, with
+	// at most 33 rounds without progress, so the limits stay at well over twice that.
 	RunBudgetMaxModelRounds = 300
 	RunBudgetMaxDuration    = 2 * time.Hour
 	RunBudgetMaxIdleRounds  = 100
