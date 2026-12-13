@@ -52,11 +52,10 @@ type ToolCallRef struct {
 type Events struct {
 	OnContent   func(delta string)
 	OnReasoning func(delta string)
-	// OnAssistantMessage fires when an assistant message is complete and the loop
-	// will run another step (it has tool calls, or the Stop hook is
-	// pushing it onward). The UI commits this intermediate text to the timeline
-	// and clears its live preview, so a premature or mid-turn answer does not
-	// linger as the streaming tail beneath later tool output.
+	// OnAssistantMessage fires when an assistant message is complete and the loop will run another
+	// step (it has tool calls, or the Stop hook is pushing it onward). The UI commits this
+	// intermediate text to the timeline and clears its live preview, so a premature or mid-turn
+	// answer does not linger as the streaming tail beneath later tool output.
 	OnAssistantMessage func(content string)
 	// OnToolBatch fires once per assistant message that carries tool calls, with
 	// the model round and every call in it. It is the only place the batching is
@@ -262,10 +261,9 @@ func (a *Agent) SetSystem(prompt string) {
 	a.messages = append([]llm.Message{{Role: llm.RoleSystem, Content: prompt}}, a.messages...)
 }
 
-// Reset clears the conversation back to just the system prompt and drops the
-// per-session state, as if the agent had just started. The
-// live system prompt (including mid-session additions like web-search guidance)
-// is kept.
+// Reset clears the conversation back to just the system prompt and drops the per-session state,
+// as if the agent had just started. The live system prompt (including mid-session additions like
+// web-search guidance) is kept.
 func (a *Agent) Reset() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
