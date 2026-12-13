@@ -745,17 +745,29 @@ func TestNewSessionTakesOverTheRegistry(t *testing.T) {
 // first session's registry would drive the second session's turns and route its
 // approvals to the wrong clients - with nothing to see.
 func TestNewSessionRefusesARegistryThatAlreadyHasASession(t *testing.T) {
-	env, reg := newEnvAndTools(t, project(t))
-
-	first := runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend(), Agents: env.Agents})
-	t.Cleanup(first.Local.Close)
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a second session was built on the first session's registry")
+	cwd := project(t)
+	writeSkill(t, cwd, "lint", "---\nname: lint\ndescription: run the linter\n---\nRun it.\n")
+	if err := skill.ApproveProject(cwd); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := newEnvAndTools(t, cwd)
+	for name, spec := range map[string]runner.Spec{"agents": {Agents: env.Agents}, "skills": {Skills: env.Skills}} {
+		reg, err := env.NewTools()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
+		spec.Tools, spec.Backend = reg, deadBackend()
+		first := runner.NewSession(spec)
+		t.Cleanup(first.Local.Close)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: a second session was built on the first session's registry", name)
+				}
+			}()
+			runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
+		}()
+	}
 }
 
 // A zero window in the compaction settings does not mean "use the default" - it

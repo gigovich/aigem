@@ -240,8 +240,10 @@ func NewSession(spec Spec) *Session {
 	// first session's registry would drive the second session's agent and route
 	// its approval requests to the second session's clients. There is no error
 	// to return - NewSession has no failure mode a caller could act on - and the
-	// alternative is two people answering each other's questions.
-	if _, taken := reg.Get(agent.TaskToolName); taken {
+	// alternative is two people answering each other's questions. A session with neither tool
+	// binds nothing to its registry.
+	_, hasTask := reg.Get(agent.TaskToolName)
+	if _, hasSkill := reg.Get(agent.SkillToolName); hasTask || hasSkill {
 		panic("runner: this tools registry already belongs to a session; build one per " +
 			"conversation with Env.NewTools")
 	}
