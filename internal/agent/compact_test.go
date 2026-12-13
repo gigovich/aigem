@@ -522,10 +522,38 @@ func TestDefaultCompactConfig(t *testing.T) {
 	if got := DefaultCompactConfig(); got != want {
 		t.Fatalf("DefaultCompactConfig() = %+v, want %+v", got, want)
 	}
-	for _, ctx := range []int{96 * 1024, 128 * 1024, 256 * 1024, 512 * 1024, 1 << 20} {
-		if evict := ctx * want.EvictAtPct / 100; evict >= summaryAt(ctx) {
-			t.Errorf("window %d: default eviction at %d is not below the summary at %d", ctx, evict, summaryAt(ctx))
+	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 96 * 1024, 128 * 1024, 262144, 524288, 1 << 20} {
+		cfg := want
+		cfg.CtxSize = ctx
+		if evict, summary, fit := evictAt(cfg), summaryAt(ctx), fitAt(ctx); evict >= summary || summary >= fit {
+			t.Errorf("window %d: evict %d, summary %d, fit %d are out of order", ctx, evict, summary, fit)
 		}
+	}
+	if got := evictAt(CompactConfig{CtxSize: 128 * 1024, EvictAtPct: 75}); got != 128*1024*75/100 {
+		t.Errorf("eviction on a 128k window at %d, want 75%%", got)
+	}
+}
+
+func TestASmallWindowEvictsBeforeItSummarizes(t *testing.T) {
+	msgs := []llm.Message{usr("goal")}
+	for i := range 10 {
+		id := fmt.Sprint("l", i)
+		msgs = append(msgs, call(id, "list_dir", fmt.Sprintf(`{"path":"%d"}`, i)),
+			toolRes(id, "list_dir", strings.Repeat("x", 2800)))
+	}
+	ag := newCompactAgent(t, &fakeClient{})
+	ag.SetMessages(msgs)
+	cfg := DefaultCompactConfig()
+	cfg.CtxSize = 16 * 1024
+	ag.SetCompaction(cfg)
+	if used := ag.accurateTokens(context.Background()); used*100/cfg.CtxSize < 66 || used >= summaryAt(cfg.CtxSize) {
+		t.Fatalf("the test needs a context between 66%% and the summary, got %d of %d", used, cfg.CtxSize)
+	}
+	ag.maybeCompact(context.Background(), Events{})
+	if !slices.ContainsFunc(ag.Messages(), func(m llm.Message) bool {
+		return strings.HasPrefix(m.Content, "[output elided")
+	}) {
+		t.Fatal("a 16k window below the summary did not evict")
 	}
 }
 
@@ -542,7 +570,9 @@ func TestTheDefaultToolTailOfFullReadsFitsBelowTheSummary(t *testing.T) {
 
 func TestTheSummaryComesAReserveBelowTheWindowAndTheHardTrimAfterIt(t *testing.T) {
 	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 98304, 128 * 1024, 1 << 20} {
-		evict, summary, fit := ctx*65/100, summaryAt(ctx), fitAt(ctx)
+		cfg := DefaultCompactConfig()
+		cfg.CtxSize = ctx
+		evict, summary, fit := evictAt(cfg), summaryAt(ctx), fitAt(ctx)
 		if evict >= summary || summary >= fit || fit >= ctx {
 			t.Errorf("window %d: evict %d, summary %d, fit %d are out of order", ctx, evict, summary, fit)
 		}

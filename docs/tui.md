@@ -86,11 +86,13 @@ context fills. The context window comes from the selected model and follows a `/
 `--ctx-size` is only the fallback for a model that advertises none:
 
 1. At `--evict-at-pct` (default 75%) old `read_file` and tool outputs are replaced with an `[output
-   elided to save context - re-run <tool> to retrieve it]` placeholder. The tool call itself is
-   kept, and the most recent `--compact-keep-tools` results plus the verbatim tail stay intact. Each
-   eviction makes a local server read the whole prompt again (on a slow local model this can take a
-   while), so when the context would still be above 60% (15 points below the trigger) it also drops
-   every older result but the newest, and the next eviction is far off.
+   elided to save context - re-run <tool> to retrieve it]` placeholder. On a small window the
+   trigger is lower, a tenth of the window below the summary (65% on 32k), so eviction still comes
+   first. The tool call itself is kept, and the most recent `--compact-keep-tools` results plus the
+   verbatim tail stay intact. Each eviction makes a local server read the whole prompt again (on a
+   slow local model this can take a while), so when the context would still be above 15 points
+   below the trigger it also drops every older result but the newest, and the next eviction is far
+   off.
 2. The same pass drops any `read_file` output that a later read of the same file covers (the same
    lines or more), and any read of a file edited since.
 3. When the context comes within a reserve of the window, older turns are summarized into a single

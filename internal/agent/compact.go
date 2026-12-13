@@ -38,6 +38,12 @@ func summaryAt(ctxSize int) int { return ctxSize - min(max(16*1024, ctxSize*15/1
 // holds the reply (8192 tokens by default) and a margin. It is always above summaryAt.
 func fitAt(ctxSize int) int { return ctxSize - min(max(12*1024, ctxSize/8), ctxSize*15/100) }
 
+// evictAt is where tool results are evicted: EvictAtPct, but at least a tenth of the window below
+// summaryAt, so a small window evicts before it summarizes.
+func evictAt(cfg CompactConfig) int {
+	return min(cfg.CtxSize*cfg.EvictAtPct/100, summaryAt(cfg.CtxSize)-cfg.CtxSize/10)
+}
+
 // DefaultCompactConfig returns the built-in policy used when no flags override
 // it: thresholds for a large window.
 func DefaultCompactConfig() CompactConfig {
@@ -512,7 +518,7 @@ func messageText(m llm.Message) string {
 
 // maybeCompact runs the auto-compaction cascade at a clean turn boundary. It is
 // a no-op when auto-compaction is off, without a context size, or below the
-// eviction threshold. Eviction (stage 1+2) runs at EvictAtPct; summarization
+// eviction threshold. Eviction (stage 1+2) runs at evictAt; summarization
 // (stage 3) runs at summaryAt, unless it is off, as for a subagent.
 func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	a.mu.Lock()
@@ -529,13 +535,13 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 		}
 	case cfg.Summarize && llm.ReplaysReasoning(a.client):
 		// eviction would rewrite the server's cached prompt: wait for the summary
-	case cfg.EvictAtPct > 0 && used*100/cfg.CtxSize >= cfg.EvictAtPct:
+	case cfg.EvictAtPct > 0 && used >= evictAt(cfg):
 		// Protect the recent verbatim tail: only evict results before the boundary.
 		boundary := safeBoundary(a.messages, cfg.KeepTurns)
 		newMsgs, freed := evictToolResults(a.messages, cfg.KeepTools, boundary)
 		// Each eviction makes the server read the whole prompt again, so it goes on past the recent tool
 		// results, all but the newest, until the next one is far off.
-		if (used-freed*2/5)*100/cfg.CtxSize > cfg.EvictAtPct-evictDepthPct {
+		if used-freed*2/5 > evictAt(cfg)-cfg.CtxSize*evictDepthPct/100 {
 			newMsgs, freed = evictToolResults(a.messages, 1, boundary)
 		}
 		if freed > 0 {
@@ -546,7 +552,7 @@ func (a *Agent) maybeCompact(ctx context.Context, ev Events) {
 	}
 }
 
-// evictDepthPct is how far below EvictAtPct an eviction tries to bring the context.
+// evictDepthPct is how far below evictAt an eviction tries to bring the context.
 const evictDepthPct = 15
 
 // fitContext is the hard backstop that guarantees the next request fits the
