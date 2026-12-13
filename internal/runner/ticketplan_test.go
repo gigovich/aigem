@@ -122,6 +122,29 @@ func TestAPlannerTurnAlwaysEndsInReview(t *testing.T) {
 	}
 }
 
+func TestAPlannerThatAnswersEmptyIsSentOn(t *testing.T) {
+	f := newFixture(t, gitRepo(t, "main"))
+	id := f.openTicket("quiet plan")
+	f.script.then(say(""))
+	f.script.then(call("create_subticket", `{"title":"Schema",`+sections+`}`),
+		call("plan_done", `{"summary":"One step."}`), say("ok"))
+	f.plan(id)
+	if got := f.next(id, 0); got.Status != TicketReview || lastComment(got) != "One step." {
+		t.Fatalf("ticket = %s %q", got.Status, lastComment(got))
+	}
+
+	mute := f.openTicket("mute plan")
+	for range maxAutoContinues + 1 {
+		f.script.then(say(""))
+	}
+	f.plan(mute)
+	got := f.next(mute, 0)
+	if c := lastComment(got); got.Status != TicketReview || !strings.Contains(c, "empty answer") ||
+		f.script.left() != 0 {
+		t.Fatalf("ticket = %s, %q, %d replies left", got.Status, c, f.script.left())
+	}
+}
+
 // A paused planner keeps its role: the same run id over the repository with no
 // worktree, the plan's tools, and the ticket left planning. The resume continues
 // the plan in exactly one new turn - drafting and finishing it - and the turn

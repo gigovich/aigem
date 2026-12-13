@@ -386,6 +386,9 @@ func finishTool(tr *ticketRun) string {
 	if tr.reviewer != "" {
 		return "review_done"
 	}
+	if tr.plan {
+		return "plan_done"
+	}
 	return "ticket_done"
 }
 
@@ -710,14 +713,12 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 		tk, err := t.tickets.Get(tr.project, tr.ticket)
 		switch {
 		case err != nil || !lastRun(tk.Ticket, tr.run):
-		case tr.plan:
-			if tk.Status == TicketPlanning {
-				tr.gone = true
-				t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary), planDone(summary, ev))
-			}
-		case tk.Status != TicketRunning:
+		case tk.Status != TicketRunning && (!tr.plan || tk.Status != TicketPlanning):
 		case !ended && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
-			t.continueOrBlock(tr, ev)
+			t.continueOrBlock(tr)
+		case tr.plan:
+			tr.gone = true
+			t.review(tr.project, tr.ticket, tr.run, planWords(ev, summary), planDone(summary, ev))
 		case !ended || ev.Interrupted || ev.Error != "":
 			t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, lastWords(ev), false)
 		case verdict != nil:
@@ -733,12 +734,25 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 const maxAutoContinues = 5
 
 // continueOrBlock sends a run that ended with an empty answer on with a new turn, or blocks its
-// ticket once it has done so maxAutoContinues times. It is called with tr.mu held. A turn a person
-// started in between takes the message in; ErrBusy, when that turn just ended, leaves it to them.
-func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
+// ticket once it has done so maxAutoContinues times; a planner's goes to review instead. It is
+// called with tr.mu held. A turn a person started in between takes the message in; ErrBusy, when
+// that turn just ended, leaves it to them.
+func (t *TicketRuns) continueOrBlock(tr *ticketRun) {
+	block := func(reason string) {
+		if tr.plan {
+			tr.gone = true
+			t.review(tr.project, tr.ticket, tr.run, reason, "")
+			return
+		}
+		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, reason, false)
+	}
 	if tr.continues >= maxAutoContinues {
-		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "**Blocked:** the run kept ending its turn "+
-			"with an empty answer.\n\n**To unblock:** reply in the run to send it on, or check the model.", false)
+		reason := "**Blocked:** the run kept ending its turn with an empty answer.\n\n" +
+			"**To unblock:** reply in the run to send it on, or check the model."
+		if tr.plan {
+			reason = "the planner kept ending its turn with an empty answer"
+		}
+		block(reason)
 		return
 	}
 	n := tr.continues + 1
@@ -749,7 +763,7 @@ func (t *TicketRuns) continueOrBlock(tr *ticketRun, ev uisession.Event) {
 	case err == nil:
 		tr.continues = n
 	case !errors.Is(err, uisession.ErrBusy):
-		t.finish(tr.project, tr.ticket, tr.run, TicketBlocked, "the run could not be continued: "+err.Error(), false)
+		block("the run could not be continued: " + err.Error())
 	}
 }
 
