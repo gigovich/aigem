@@ -711,9 +711,13 @@ func (t *TicketRuns) onTurn(tr *ticketRun, gen int, ev uisession.Event) {
 		// Only a turn that holds its ticket running (planning, for a planner) decides; a turn that
 		// could not take the ticket back, or a turn_end delivered twice, finds it in another state.
 		tk, err := t.tickets.Get(tr.project, tr.ticket)
+		want := TicketRunning
+		if tr.plan {
+			want = TicketPlanning
+		}
 		switch {
 		case err != nil || !lastRun(tk.Ticket, tr.run):
-		case tk.Status != TicketRunning && (!tr.plan || tk.Status != TicketPlanning):
+		case tk.Status != want:
 		case !ended && strings.TrimSpace(ev.Text) == "" && !ev.Interrupted && ev.Error == "":
 			t.continueOrBlock(tr)
 		case tr.plan:
@@ -755,10 +759,13 @@ func (t *TicketRuns) continueOrBlock(tr *ticketRun) {
 		block(reason)
 		return
 	}
-	n := tr.continues + 1
+	n, what := tr.continues+1, "ticket"
+	if tr.plan {
+		what = "plan"
+	}
 	text := fmt.Sprintf("Automatic continue (%d of %d): this turn stopped before the work was done. Go on from "+
-		"where you stopped and finish the ticket. Call %s when the work is complete.",
-		n, maxAutoContinues, finishTool(tr))
+		"where you stopped and finish the %s. Call %s when the work is complete.",
+		n, maxAutoContinues, what, finishTool(tr))
 	switch err := t.runs.Apply(tr.run, RunOp{Op: OpSubmit, Text: text}); {
 	case err == nil:
 		tr.continues = n
