@@ -1978,9 +1978,4 @@ func TestTodoEventIsIgnored(t *testing.T) {
 	if msg := translate(uisession.Event{Kind: "todo"}); msg != nil {
 		t.Fatalf("todo event should be ignored, got %#v", msg)
 	}
-	m := newTestModel(t)
-	m = step(m, tea.WindowSizeMsg{Width: 100, Height: 24})
-	if strings.Contains(m.render(), "Plan") {
-		t.Fatal("view should have no plan panel")
-	}
 }

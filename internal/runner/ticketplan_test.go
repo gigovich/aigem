@@ -466,7 +466,7 @@ func TestThePlanRuleAsksForEverySectionTheToolChecks(t *testing.T) {
 }
 
 func TestPlanRuleHasNoSizeLimits(t *testing.T) {
-	for _, s := range []string{"small context", "150"} {
+	for _, s := range []string{"small context", "150", "400", "words"} {
 		if strings.Contains(planRule, s) {
 			t.Errorf("planRule still has %q", s)
 		}
