@@ -150,7 +150,9 @@ func (t *skillTool) runFork(ctx context.Context, s *skill.Skill, body string,
 	}
 	// Same as a delegated subagent: nothing displays a forked skill's deltas, so
 	// a mid-stream hiccup is worth retrying rather than surfacing.
+	label := labelBudgetStop(&ev, s.Name)
 	answer, err := sub.Run(llm.WithRetryAfterEmit(ctx), body, ev)
+	answer = label(answer)
 	if sink != nil {
 		sink.AgentEnd(answer, err)
 	}

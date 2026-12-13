@@ -341,7 +341,9 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	// A subagent's deltas are shown nowhere and its partial answer is dropped on
 	// error, so a transient provider failure mid-stream should cost a retry, not
 	// the whole delegation.
+	label := labelBudgetStop(&ev, def.Name)
 	answer, err := sub.Run(llm.WithRetryAfterEmit(ctx), a.Prompt, ev)
+	answer = label(answer)
 	if sink != nil {
 		sink.AgentEnd(answer, err)
 	}
@@ -356,18 +358,33 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 
 // inheritLimits gives a subagent its parent's context window, so the eviction of old tool output and
 // the hard trim before every model call protect it too, with summarization off. It also gets the
-// parent's repeat budget; the parent's deadline already bounds its time.
+// parent's turn budget but its duration: the parent's deadline already bounds its time.
 func inheritLimits(ctx context.Context, sub *Agent) {
 	p, ok := ActivationFrom(ctx).(agentActivation)
 	if !ok {
 		return
 	}
 	p.a.mu.Lock()
-	cfg, repeats := p.a.compact, p.a.budget.MaxRepeatedToolCalls
+	cfg, budget := p.a.compact, p.a.budget
 	p.a.mu.Unlock()
 	cfg.Summarize = false
+	budget.MaxDuration = 0
 	sub.SetCompaction(cfg)
-	sub.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: repeats})
+	sub.SetTurnBudget(budget)
+}
+
+// labelBudgetStop makes ev note a subagent's budget stop and returns what labels its answer then, so
+// the parent does not read the stop as its own.
+func labelBudgetStop(ev *Events, name string) func(string) string {
+	var reason string
+	ev.OnBudgetExhausted = func(r string) { reason = r }
+	return func(answer string) string {
+		if reason == "" {
+			return answer
+		}
+		return fmt.Sprintf("The %s subagent stopped at its budget (%s) before it finished. It reported:\n\n%s",
+			name, reason, answer)
+	}
 }
 
 // attributedConfirm labels a subagent's confirmation requests with the agent
