@@ -13,8 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the web inspector and run screen and the TUI plan sidebar with its Ctrl+T toggle. The
   autonomous evaluator, which pushed the model to keep going while a plan had open steps, is
   removed.
-- The default system prompt is much shorter, written for current models. A custom
-  `~/.config/aigem/SYSTEM.md` still replaces it.
 - Old session journals with plan events still load. Those events are not shown.
 - A reply with only thinking, with no text and no tool call, now ends the turn. aigem no longer
   asks the model again.
@@ -37,7 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A model that declares no context window is assumed to have 131072 tokens (was 8192). If your
   server has a smaller window, set `context_window` for the model in `models.json`.
 - Planner subtickets no longer have size limits (the 150-line and 150-400-word limits are gone).
-- The date block in the system prompt is shorter.
 
 ## [0.7.0] - 2026-11-30
 
