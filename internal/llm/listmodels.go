@@ -77,7 +77,7 @@ func ListModels(ctx context.Context, p Provider, token func(context.Context) (st
 
 // codexClientVersion is sent as the Codex CLI version: the backend hides models
 // that need a newer client.
-const codexClientVersion = "0.172.0"
+const codexClientVersion = "0.177.4"
 
 // ListCodexModels asks the ChatGPT subscription backend which models it serves
 // to the credential.
