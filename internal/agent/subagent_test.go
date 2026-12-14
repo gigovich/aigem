@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gigovich/aigem/internal/llm"
 	"github.com/gigovich/aigem/internal/tools"
@@ -227,9 +228,17 @@ func TestDelegationPromptDescribesTheRegisteredAgents(t *testing.T) {
 	}
 	// The two rules the harness scores, plus the one that keeps an explicit
 	// request from being reasoned away.
-	for _, want := range []string{"SINGLE response", "PER piece", "user ASKS"} {
+	for _, want := range []string{"one response run in parallel", "one task call per piece", "user asks for something",
+		"never send one call, wait for it, then send the next"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("delegation prompt lost the %q rule", want)
+		}
+	}
+	desc := NewTaskTool(nil, nil, 0, nil, agents, "").Description()
+	for _, want := range []string{"run several independent sub-tasks in parallel, emit", "(e.g. both services)",
+		"not one at a time"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("task tool description lost %q", want)
 		}
 	}
 	// A "do not over-delegate" rule was tried and measured to cost delegation
@@ -388,5 +397,59 @@ func TestASubagentThatOverflowsTwiceFailsToItsParent(t *testing.T) {
 	}
 	if oc.calls != 2 {
 		t.Fatalf("an overflow is retried once after a trim and never by the retry layer, got %d calls", oc.calls)
+	}
+}
+
+// brokenEditFake has the parent delegate once to code-writer, whose model then sends the same failing
+// edit_file until a cap the test sets far above the repeat budget.
+type brokenEditFake struct {
+	parentTurns, subTurns int
+	result                string
+}
+
+func (f *brokenEditFake) Stream(_ context.Context, msgs []llm.Message, defs []llm.Tool, _ float64,
+	_ func(llm.StreamEvent)) (llm.Message, error) {
+	for _, d := range defs {
+		if d.Function.Name == TaskToolName {
+			f.parentTurns++
+			if f.parentTurns > 1 {
+				f.result = msgs[len(msgs)-1].Content
+				return llm.Message{Role: llm.RoleAssistant, Content: "all done"}, nil
+			}
+			return call("t", TaskToolName, `{"agent_type":"code-writer","prompt":"fix it"}`), nil
+		}
+	}
+	f.subTurns++
+	if f.subTurns > 20 {
+		return llm.Message{Role: llm.RoleAssistant, Content: "gave up"}, nil
+	}
+	return call("e", "edit_file", `{"path":"missing.go","old_string":"x","new_string":"y"}`), nil
+}
+
+func TestASubagentInheritsItsParentsBudget(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := New(&fakeClient{}, reg, 0.3, nil, "")
+	parent.SetTurnBudget(TurnBudget{MaxModelRounds: 50, MaxToolCalls: 80, MaxRepeatedToolCalls: 3, MaxIdleRounds: 9,
+		MaxDuration: time.Hour})
+	sub := New(&fakeClient{}, reg, 0.3, nil, "")
+	inheritLimits(WithActivation(context.Background(), agentActivation{parent}), sub)
+	want := TurnBudget{MaxModelRounds: 50, MaxToolCalls: 80, MaxRepeatedToolCalls: 3, MaxIdleRounds: 9}
+	if sub.budget != want {
+		t.Fatalf("subagent budget = %+v, want %+v", sub.budget, want)
+	}
+
+	fc := &brokenEditFake{}
+	reg.Register(NewTaskTool(fc, reg, 0.3, nil, DefaultSubagents(), ""))
+	ag := New(fc, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: 3})
+	ans, err := ag.Run(context.Background(), "go", Events{})
+	if err != nil || ans != "all done" || fc.subTurns != 4 {
+		t.Fatalf("answer = %q, %v, subagent turns = %d, want 4", ans, err, fc.subTurns)
+	}
+	if !strings.HasPrefix(fc.result, "The code-writer subagent stopped") {
+		t.Fatalf("the task result does not say the subagent stopped: %q", fc.result)
 	}
 }

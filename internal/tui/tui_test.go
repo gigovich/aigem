@@ -983,12 +983,11 @@ func TestNewSessionClears(t *testing.T) {
 			break
 		}
 	}
-	m = step(m, todoUpdateMsg{{Text: "step", Status: agent.TodoPending}})
 	savedID := m.sess.Meta().ID
 
-	if len(m.blocks) == 0 || savedID == "" || len(m.history) == 0 || len(m.todos) == 0 {
-		t.Fatalf("precondition: expected populated state, got blocks=%d session=%q history=%d todos=%d",
-			len(m.blocks), savedID, len(m.history), len(m.todos))
+	if len(m.blocks) == 0 || savedID == "" || len(m.history) == 0 {
+		t.Fatalf("precondition: expected populated state, got blocks=%d session=%q history=%d",
+			len(m.blocks), savedID, len(m.history))
 	}
 
 	// /new wipes everything back to a fresh start.
@@ -1003,8 +1002,8 @@ func TestNewSessionClears(t *testing.T) {
 	if meta := m.sess.Meta(); meta.ID != "" || meta.Title != "" || !meta.Created.IsZero() {
 		t.Fatal("session identity should be cleared")
 	}
-	if len(m.todos) != 0 || m.ctxTokens != 0 {
-		t.Fatalf("todos/ctx should be cleared: todos=%d ctx=%d", len(m.todos), m.ctxTokens)
+	if m.ctxTokens != 0 {
+		t.Fatalf("ctx should be cleared: ctx=%d", m.ctxTokens)
 	}
 	// Recall survives /new. The slash command itself is not recalled: it is the
 	// last thing most sessions see, so it would be the first thing Up offers.
@@ -1082,69 +1081,6 @@ func TestToolOutputToggle(t *testing.T) {
 	m = step(m, toolEndMsg{name: "write_file", err: errWrite})
 	if !strings.Contains(m.render(), "boom") {
 		t.Fatal("tool errors must be visible even when output is hidden")
-	}
-}
-
-func TestPlanSidebar(t *testing.T) {
-	m := newTestModel(t)
-	m = step(m, tea.WindowSizeMsg{Width: 100, Height: 24})
-
-	if m.sidebarVisible() {
-		t.Fatal("sidebar should be hidden without a plan")
-	}
-
-	m = step(m, todoUpdateMsg{
-		{Text: "read the code", Status: agent.TodoCompleted},
-		{Text: "make the change", Status: agent.TodoInProgress},
-		{Text: "run the tests", Status: agent.TodoPending},
-	})
-	if !m.sidebarVisible() {
-		t.Fatal("sidebar should appear once a plan exists")
-	}
-
-	// Expanded: header + items, each row exactly sidebarWidth wide, content-height
-	// (no padding to the full viewport).
-	side := m.sidebarLines()
-	if len(side) >= m.vp.Height() {
-		t.Fatalf("expanded panel should be content-height, got %d rows for vp %d", len(side), m.vp.Height())
-	}
-	joined := strings.Join(side, "\n")
-	if !strings.Contains(joined, "▾ Plan  1/3") {
-		t.Fatalf("panel should show the chevron and count, got:\n%s", joined)
-	}
-	if !strings.Contains(joined, "make the change") {
-		t.Fatal("panel should list plan items")
-	}
-	for _, ln := range side {
-		if w := lipgloss.Width(ln); w != sidebarWidth {
-			t.Fatalf("every panel row must be exactly %d wide, got %d: %q", sidebarWidth, w, ln)
-		}
-	}
-
-	// The overlay keeps the composed chat lines at full width.
-	for _, ln := range strings.Split(m.overlaySidebar(m.vp.View()), "\n")[:len(side)] {
-		if w := lipgloss.Width(ln); w != m.width {
-			t.Fatalf("overlaid chat line should be full width %d, got %d", m.width, w)
-		}
-	}
-
-	// Ctrl+T collapses to just the framed title (top + title + bottom).
-	m = step(m, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
-	if !m.todoCollapsed {
-		t.Fatal("Ctrl+T should collapse the panel")
-	}
-	if c := m.sidebarLines(); len(c) != 3 || !strings.Contains(c[1], "▸ Plan  1/3") {
-		t.Fatalf("collapsed panel should be a 3-row framed title with a ▸ chevron, got %#v", c)
-	}
-	m = step(m, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
-	if m.todoCollapsed {
-		t.Fatal("Ctrl+T should expand the panel again")
-	}
-
-	// A narrow terminal hides the panel even with a plan.
-	m = step(m, tea.WindowSizeMsg{Width: 70, Height: 24})
-	if m.sidebarVisible() {
-		t.Fatal("panel should be suppressed on a narrow terminal")
 	}
 }
 
@@ -2035,5 +1971,11 @@ func TestSkillTrustApprovalNoticeSanitizesNames(t *testing.T) {
 	}
 	if !strings.Contains(plain, "benign[31m") {
 		t.Errorf("the defanged name should still be shown in full: %s", plain)
+	}
+}
+
+func TestTodoEventIsIgnored(t *testing.T) {
+	if msg := translate(uisession.Event{Kind: "todo"}); msg != nil {
+		t.Fatalf("todo event should be ignored, got %#v", msg)
 	}
 }

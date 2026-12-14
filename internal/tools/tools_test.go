@@ -623,35 +623,36 @@ func TestReadFileStopsAtTheSizeCapAndSaysWhereToGoOn(t *testing.T) {
 	}
 }
 
-// A model that copies old_string straight from read_file output keeps the
-// line-number gutter; edit_file must strip it, match, and write clean content.
-func TestEditFileToleratesLineGutter(t *testing.T) {
+// edit_file matches old_string as given: text that looks like a read_file gutter is file text, not
+// a prefix to strip.
+func TestEditFileKeepsGutterLikeText(t *testing.T) {
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "f.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "has.txt"), []byte("   12| foo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// old/new still carry the "NNN\t" gutter the model saw in read_file output.
-	_, err = run(t, r, "edit_file", map[string]any{
-		"path":       "f.go",
-		"old_string": "    3| func main() {}",
-		"new_string": "    3| func main() { println(\"hi\") }",
-	})
-	if err != nil {
-		t.Fatalf("gutter-tolerant edit failed: %v", err)
+	if _, err := run(t, r, "edit_file", map[string]any{
+		"path": "has.txt", "old_string": "   12| foo", "new_string": "   12| bar",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(dir, "f.go"))
-	want := "package main\n\nfunc main() { println(\"hi\") }\n"
-	if string(got) != want {
-		t.Fatalf("file = %q, want %q (gutter must not leak into the file)", got, want)
+	if got, _ := os.ReadFile(filepath.Join(dir, "has.txt")); string(got) != "   12| bar\n" {
+		t.Fatalf("file = %q, want the text replaced verbatim", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("foo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = run(t, r, "edit_file", map[string]any{
+		"path": "plain.txt", "old_string": "   12| foo", "new_string": "bar",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not found") || !strings.Contains(err.Error(), "line prefix") {
+		t.Fatalf("err = %v, want not found with a hint about the read_file line prefix", err)
 	}
 }
 
-// Exact (unnumbered) old_string must still match - the gutter path is only a
-// fallback, so pre-existing verbatim edits are unaffected.
 func TestEditFileExactStillWorks(t *testing.T) {
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
@@ -817,21 +818,24 @@ func TestRelToShortensAgainstTheRootAndLeavesEscapesAlone(t *testing.T) {
 	}
 }
 
-func TestReadFileReturns300LinesWithoutALimit(t *testing.T) {
+func TestReadFileReturns2000LinesWithoutALimit(t *testing.T) {
+	if readChunkBytes != 40*1024 {
+		t.Fatalf("readChunkBytes = %d, want 40 KB", readChunkBytes)
+	}
 	dir := t.TempDir()
 	r, err := NewRegistry(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("x\n", 1000)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("x\n", 5000)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run(t, r, "read_file", map[string]any{"path": "a.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[lines 1-300 of 1000. To read on, call read_file with offset=301;") {
-		t.Fatalf("missing the 300-line note: %q", out[len(out)-120:])
+	if !strings.Contains(out, "[lines 1-2000 of 5000. To read on, call read_file with offset=2001;") {
+		t.Fatalf("missing the 2000-line note: %q", out[len(out)-120:])
 	}
 }
 

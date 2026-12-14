@@ -329,102 +329,6 @@ func TestRunStopsOnCancelledContext(t *testing.T) {
 	}
 }
 
-// alwaysFailEditTool stands in for edit_file: it always errors and counts how
-// many times it actually executed, so a test can prove the repeat guard refuses
-// re-runs instead of letting them reach the tool.
-type alwaysFailEditTool struct{ runs int }
-
-func (e *alwaysFailEditTool) Name() string            { return "edit_file" }
-func (e *alwaysFailEditTool) Description() string     { return "test edit" }
-func (e *alwaysFailEditTool) NeedsConfirm() bool      { return false }
-func (e *alwaysFailEditTool) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
-func (e *alwaysFailEditTool) Run(_ context.Context, _ json.RawMessage) (string, error) {
-	e.runs++
-	return "", errEditFail
-}
-
-var errEditFail = errEdit("old_string not found")
-
-type errEdit string
-
-func (e errEdit) Error() string { return string(e) }
-
-// repeatEditClient always re-emits the SAME edit_file call on every tool-enabled
-// turn, mimicking the local model's runaway loop, then yields final text once
-// tools are withheld (the forceAnswer path).
-type repeatEditClient struct{ calls int }
-
-func (c *repeatEditClient) Stream(_ context.Context, _ []llm.Message, toolDefs []llm.Tool,
-	_ float64, _ func(llm.StreamEvent)) (llm.Message, error) {
-	c.calls++
-	if toolDefs != nil {
-		return llm.Message{
-			Role: llm.RoleAssistant,
-			ToolCalls: []llm.ToolCall{{
-				ID: "1", Type: "function",
-				Function: llm.FunctionCall{Name: "edit_file", Arguments: `{"path":"x.go","old_string":"a","new_string":"b"}`},
-			}},
-		}, nil
-	}
-	return llm.Message{Role: llm.RoleAssistant, Content: "gave up cleanly"}, nil
-}
-
-// The repeat guard must bound a runaway: an identical edit_file that already
-// failed is refused (not re-executed), and after maxGuardTrips refusals the turn
-// is forced to a final answer instead of looping forever.
-func TestRepeatedFailingEditIsBounded(t *testing.T) {
-	reg, err := tools.NewRegistry(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	et := &alwaysFailEditTool{}
-	reg.Register(et)
-	ag := New(&repeatEditClient{}, reg, 0.3, nil, "")
-
-	done := make(chan string, 1)
-	go func() {
-		ans, _ := ag.Run(context.Background(), "edit it", Events{})
-		done <- ans
-	}()
-	select {
-	case ans := <-done:
-		if ans != "gave up cleanly" {
-			t.Fatalf("expected forced final answer, got %q", ans)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("repeat guard did not bound the loop")
-	}
-	if et.runs != 1 {
-		t.Fatalf("edit_file should execute once then be refused; ran %d times", et.runs)
-	}
-}
-
-// statefulEditTool fails when old_string is "FAIL" and succeeds when it is "OK",
-// counting how many times it actually executed a failing call - so a test can
-// tell whether the repeat guard refused a retry or let it through.
-type statefulEditTool struct {
-	mu       sync.Mutex
-	failRuns int
-}
-
-func (e *statefulEditTool) Name() string            { return "edit_file" }
-func (e *statefulEditTool) Description() string     { return "test edit" }
-func (e *statefulEditTool) NeedsConfirm() bool      { return false }
-func (e *statefulEditTool) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
-func (e *statefulEditTool) Run(_ context.Context, args json.RawMessage) (string, error) {
-	var a struct {
-		OldString string `json:"old_string"`
-	}
-	_ = json.Unmarshal(args, &a)
-	if a.OldString == "FAIL" {
-		e.mu.Lock()
-		e.failRuns++
-		e.mu.Unlock()
-		return "", errEdit("old_string not found")
-	}
-	return "ok", nil
-}
-
 // scriptedClient emits one preset tool call per tool-enabled turn, then final
 // text, so a test can drive an exact sequence of tool calls.
 type scriptedClient struct {
@@ -442,9 +346,7 @@ func (c *scriptedClient) Stream(_ context.Context, _ []llm.Message, toolDefs []l
 	return llm.Message{Role: llm.RoleAssistant, Content: "done"}, nil
 }
 
-// A failing edit's signature must be cleared by a later SUCCESSFUL edit to the
-// same file, so a subsequent identical-args call is executed again rather than
-// refused (the file changed in between, so the old failure may now be valid).
+// repeatToolClient repeats the same list_dir while tools are offered, then answers "done".
 type repeatToolClient struct{ calls int }
 
 func (c *repeatToolClient) Stream(_ context.Context, _ []llm.Message, toolDefs []llm.Tool,
@@ -533,12 +435,11 @@ func TestAFailedWrapUpLeavesAStatusOfTheTurn(t *testing.T) {
 	}
 	ag := New(roundWrapFailClient{}, reg, 0.3, nil, "")
 	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
-	ag.setTodos([]TodoItem{{Text: "write it", Status: TodoCompleted}, {Text: "test it", Status: TodoInProgress}})
 	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Model rounds: 2, tool calls: 2", "Todo: 1 of 2 done; in progress: test it",
+	for _, want := range []string{"Model rounds: 2, tool calls: 2",
 		"Last tool calls: `list_dir {\"path\":\".\"}`"} {
 		if !strings.Contains(ans, want) {
 			t.Errorf("status lacks %q:\n%s", want, ans)
@@ -658,32 +559,6 @@ func TestWallClockBudget(t *testing.T) {
 	}
 	if !strings.Contains(ans, "Budget exhausted") || !strings.Contains(ans, "wall-clock") {
 		t.Fatalf("expected wall-clock budget answer, got %q", ans)
-	}
-}
-
-func TestSuccessfulEditClearsFailedSig(t *testing.T) {
-	reg, err := tools.NewRegistry(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	et := &statefulEditTool{}
-	reg.Register(et)
-	edit := func(old string) llm.ToolCall {
-		return llm.ToolCall{ID: "1", Type: "function", Function: llm.FunctionCall{
-			Name: "edit_file", Arguments: `{"path":"f.go","old_string":"` + old + `","new_string":"x"}`,
-		}}
-	}
-	ag := New(&scriptedClient{calls: []llm.ToolCall{
-		edit("FAIL"), // fails, sig recorded
-		edit("OK"),   // succeeds on f.go, clears the recorded sig
-		edit("FAIL"), // identical to the first; must run again, not be refused
-	}}, reg, 0.3, nil, "")
-
-	if _, err := ag.Run(context.Background(), "go", Events{}); err != nil {
-		t.Fatal(err)
-	}
-	if et.failRuns != 2 {
-		t.Fatalf("expected the failing edit to execute twice (cleared by the success), ran %d", et.failRuns)
 	}
 }
 
@@ -885,57 +760,44 @@ func TestAContextOverflowIsTrimmedAndRetriedOnce(t *testing.T) {
 	}
 }
 
-func TestAnEmptyReplyIsNudgedOnceNotTakenAsTheAnswer(t *testing.T) {
-	reg, err := tools.NewRegistry(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fc := &scriptClient{replies: []llm.Message{{Role: llm.RoleAssistant}, {Role: llm.RoleAssistant, Content: "done"}}}
-	ans, err := New(fc, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
-	if err != nil || ans != "done" || fc.calls != 2 {
-		t.Fatalf("ans = %q, err = %v, calls = %d", ans, err, fc.calls)
-	}
-	if got := fc.last[len(fc.last)-1]; got.Role != llm.RoleUser || !strings.HasSuffix(got.Content, emptyReplyNudge) {
-		t.Errorf("the retry was not the nudge: %+v", got)
-	}
-
-	silent := &scriptClient{}
-	ans, err = New(silent, reg, 0.3, nil, "").Run(context.Background(), "go", Events{})
-	if err != nil || ans != "" || silent.calls != 2 {
-		t.Fatalf("a second empty reply must end the turn: ans = %q, err = %v, calls = %d", ans, err, silent.calls)
-	}
-}
-
 func listDir(id string) llm.Message { return call(id, "list_dir", `{"path":"."}`) }
 
-func TestARepeatedCallIsWarnedAtFiveAndAnEditStartsTheCountAgain(t *testing.T) {
+func TestRepeatedBrokenEditStopsOnRepeatBudget(t *testing.T) {
 	reg, err := tools.NewRegistry(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var replies []llm.Message
-	for i := range repeatWarnAt {
-		replies = append(replies, listDir(fmt.Sprint("a", i)))
+	for i := range 4 {
+		replies = append(replies, call(fmt.Sprint("e", i), "edit_file",
+			`{"path":"missing.go","old_string":"x","new_string":"y"}`))
 	}
-	replies = append(replies, call("w", "write_file", `{"path":"x.txt","content":"x"}`))
-	for i := range DefaultBudgetMaxRepeatedToolCalls {
-		replies = append(replies, listDir(fmt.Sprint("b", i)))
+	ag := New(&scriptClient{replies: replies}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: 3})
+	var stopped string
+	ans, err := ag.Run(context.Background(), "go", Events{OnBudgetExhausted: func(r string) { stopped = r }})
+	if err != nil || !strings.Contains(stopped, "repeat") {
+		t.Fatalf("answer = %q, %v, stopped = %q", ans, err, stopped)
 	}
-	fc := &scriptClient{replies: append(replies, asst("done"))}
+	for _, m := range ag.Messages() {
+		if m.Role == llm.RoleTool && strings.Contains(m.Content, "You have made this exact call") {
+			t.Fatalf("a repeat warning was added: %q", m.Content)
+		}
+	}
+}
+
+func TestAnEditStartsTheRepeatCountAgain(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &scriptClient{replies: []llm.Message{listDir("a"), listDir("b"),
+		call("w", "write_file", `{"path":"x.txt","content":"x"}`), listDir("c"), listDir("d"), asst("done")}}
 	ag := New(fc, reg, 0.3, nil, "")
-	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: DefaultBudgetMaxRepeatedToolCalls})
+	ag.SetTurnBudget(TurnBudget{MaxRepeatedToolCalls: 2})
 	ans, err := ag.Run(context.Background(), "go", Events{})
 	if err != nil || ans != "done" {
 		t.Fatalf("answer = %q, %v: an edit must start the repeat count again", ans, err)
-	}
-	warned := 0
-	for _, m := range ag.Messages() {
-		if m.Role == llm.RoleTool && strings.Contains(m.Content, "exact call 5 times") {
-			warned++
-		}
-	}
-	if warned != 2 {
-		t.Fatalf("warned %d times, want once before and once after the edit", warned)
 	}
 }
 
@@ -1031,5 +893,60 @@ func TestAResumedSessionDropsCutOffArguments(t *testing.T) {
 	}}}})
 	if got := ag.Messages()[1].ToolCalls[0].Function.Arguments; got != "{}" {
 		t.Fatalf("cut-off arguments kept on resume: %q", got)
+	}
+}
+
+func TestResumedTodoWriteCallGetsUnknownTool(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := llm.ToolCall{ID: "old", Type: "function",
+		Function: llm.FunctionCall{Name: "todo_write", Arguments: `{"todos":[]}`}}
+	ag := New(&scriptedClient{calls: []llm.ToolCall{{ID: "new", Type: "function",
+		Function: llm.FunctionCall{Name: "todo_write", Arguments: `{"todos":[]}`}}}}, reg, 0.3, nil, "sys")
+	ag.SetMessages([]llm.Message{
+		{Role: llm.RoleSystem, Content: "sys"},
+		{Role: llm.RoleUser, Content: "plan it"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}},
+		{Role: llm.RoleTool, ToolCallID: "old", Content: "plan saved"},
+		{Role: llm.RoleAssistant, Content: "ok"},
+	})
+	ans, err := ag.Run(context.Background(), "go on", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "done" {
+		t.Fatalf("answer = %q, want done", ans)
+	}
+	var result string
+	for _, m := range ag.Messages() {
+		if m.Role == llm.RoleTool && m.ToolCallID == "new" {
+			result = m.Content
+		}
+	}
+	if !strings.Contains(result, `unknown tool "todo_write"`) {
+		t.Fatalf("tool result = %q, want the unknown-tool error", result)
+	}
+}
+
+func TestStopStatusWithoutPlan(t *testing.T) {
+	reg, err := tools.NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := New(roundWrapFailClient{}, reg, 0.3, nil, "")
+	ag.SetTurnBudget(TurnBudget{MaxModelRounds: 2})
+	ans, err := ag.Run(context.Background(), "implement the ticket", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Model rounds", "Last tool calls"} {
+		if !strings.Contains(ans, want) {
+			t.Errorf("status lacks %q:\n%s", want, ans)
+		}
+	}
+	if strings.Contains(ans, "Todo") {
+		t.Errorf("status mentions a plan:\n%s", ans)
 	}
 }

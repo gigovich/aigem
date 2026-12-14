@@ -394,7 +394,7 @@ func TestARepeatedCallBudgetStopBlocks(t *testing.T) {
 func TestAQuestionAfterAnAutomaticContinueBlocks(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("pick a database")
-	f.script.then(say(""), say(""))
+	f.script.then(say(""))
 	f.script.then(say("Which database should I use?"))
 	f.start(id)
 	got := f.next(id, 0)
@@ -420,7 +420,7 @@ func TestARunThatKeepsAnsweringEmptyBlocksAfterTheCap(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("quiet change")
 	for range maxAutoContinues + 1 {
-		f.script.then(say(""), say(""))
+		f.script.then(say(""))
 	}
 	f.start(id)
 	got := f.next(id, 0)
@@ -1415,7 +1415,7 @@ func TestAnUnattendedRunIsRefusedADeletionInsteadOfWaitingForAPerson(t *testing.
 func TestAnEmptyAnswerContinuesInsteadOfBlocking(t *testing.T) {
 	f := newFixture(t, gitRepo(t, "main"))
 	id := f.ready("quiet change")
-	f.script.then(say(""), say(""))
+	f.script.then(say(""))
 	f.script.then(edit(filepath.Join(f.worktree(id), "q.txt"), "q\n", done("Finished.")), say("Done."))
 	f.start(id)
 	if got := f.next(id, 0); got.Status != TicketDone {

@@ -19,7 +19,6 @@ func Bridge(emit func(Event)) agent.Events {
 		OnAssistantMessage: func(c string) { emit(Event{Kind: KindAssistantMessage, Text: c}) },
 		OnNotice:           func(t string) { emit(Event{Kind: KindNotice, Text: t}) },
 		OnUsage:            func(n int) { emit(Event{Kind: KindUsage, Tokens: n}) },
-		OnTodoUpdate:       func(td []agent.TodoItem) { emit(Event{Kind: KindTodo, Todos: td}) },
 		OnBudgetExhausted:  func(r string) { emit(Event{Kind: KindBudgetExhausted, Text: r}) },
 		OnToolBatch: func(round int, calls []agent.ToolCallRef) {
 			out := make([]Call, len(calls))

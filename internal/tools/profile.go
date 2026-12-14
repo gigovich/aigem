@@ -19,19 +19,6 @@ type CapabilityProfile struct {
 var baseReadTools = []string{"read_file", "list_dir", "grep", "fuzzy_find", "web_search", "open_url", "browser_action"}
 var baseWriteTools = []string{"write_file", "edit_file"}
 
-// coreTools are tools every capability profile allows regardless of what else it
-// grants: skill invocation and todo planning. Today neither entry does any work:
-// cmd/aigem/main.go applies Subset(profile.Allow) to a registry holding only the
-// file, shell, search and fetch tools, and registers the skill and todo tools
-// afterwards, while Subset copies a name only if the registry already holds it.
-// The entries are forward protection for the day either tool is registered
-// before the subset is taken. They mirror agent.SkillToolName and
-// agent.TodoToolName; this package cannot import internal/agent (agent imports
-// tools), so the names are literals here and
-// internal/agent/profile_coverage_test.go asserts they stay in step with the
-// constants.
-var coreTools = []string{"skill", "todo_write"}
-
 // CapabilityProfiles are ordered from least to most permissive. The default for
 // non-interactive use is workspace-write: filesystem edits are possible
 // only through the audited file tools, while arbitrary shell is absent.
@@ -39,23 +26,23 @@ var CapabilityProfiles = []CapabilityProfile{
 	{
 		Name:        "read-only",
 		Description: "read/search tools only; no writes and no shell",
-		Allow:       appendSlices(baseReadTools, coreTools),
+		Allow:       appendSlices(baseReadTools),
 	},
 	{
 		Name:        "workspace-write",
 		Description: "read/search plus write_file/edit_file; no shell (safe unattended default)",
-		Allow:       appendSlices(baseReadTools, baseWriteTools, coreTools),
+		Allow:       appendSlices(baseReadTools, baseWriteTools),
 	},
 	{
 		Name:            "shell",
 		Description:     "workspace-write plus bash; unattended auto-approval denies destructive bash",
-		Allow:           appendSlices(baseReadTools, baseWriteTools, []string{"bash"}, coreTools),
+		Allow:           appendSlices(baseReadTools, baseWriteTools, []string{"bash"}),
 		AutoApproveBash: true,
 	},
 	{
 		Name:                       "dangerous-shell",
 		Description:                "shell with destructive bash auto-approval; catastrophic patterns remain hard-denied",
-		Allow:                      appendSlices(baseReadTools, baseWriteTools, []string{"bash"}, coreTools),
+		Allow:                      appendSlices(baseReadTools, baseWriteTools, []string{"bash"}),
 		AutoApproveBash:            true,
 		AutoApproveDestructiveBash: true,
 	},

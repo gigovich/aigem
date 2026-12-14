@@ -28,7 +28,7 @@ const RetryAttempts = 3
 
 // DefaultCtxSize is the context window assumed for a model that declares none
 // and a caller that names none.
-const DefaultCtxSize = 8192
+const DefaultCtxSize = 131072
 
 // Mode selects the safety policy for a session.
 type Mode string
@@ -235,13 +235,15 @@ func NewSession(spec Spec) *Session {
 	if bash, ok := reg.Get("bash"); ok && spec.Mode == ModeAutonomous {
 		reg.Register(serviceGuard{bash})
 	}
-	// A registry belongs to one conversation. Registering the delegation, skill
-	// and todo tools into a second session's agent replaces them by name, so the
+	// A registry belongs to one conversation. Registering the delegation and skill
+	// tools into a second session's agent replaces them by name, so the
 	// first session's registry would drive the second session's agent and route
 	// its approval requests to the second session's clients. There is no error
 	// to return - NewSession has no failure mode a caller could act on - and the
-	// alternative is two people answering each other's questions.
-	if _, taken := reg.Get(agent.TodoToolName); taken {
+	// alternative is two people answering each other's questions. A session with neither tool
+	// binds nothing to its registry.
+	_, hasTask := reg.Get(agent.TaskToolName)
+	if _, hasSkill := reg.Get(agent.SkillToolName); hasTask || hasSkill {
 		panic("runner: this tools registry already belongs to a session; build one per " +
 			"conversation with Env.NewTools")
 	}
@@ -310,7 +312,6 @@ func NewSession(spec Spec) *Session {
 			}
 			out.registerSkillTool(spec.Skills)
 			ag := agent.New(stream, reg, spec.Temp, confirm, spec.System)
-			reg.Register(agent.NewTodoTool(ag))
 			ag.SetTurnBudget(spec.Mode.TurnBudget())
 			ag.SetHooks(boundHooks)
 			ag.SetCompaction(compact)

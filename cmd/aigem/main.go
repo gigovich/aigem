@@ -225,7 +225,8 @@ func main() {
 	compactAuto := flag.Bool("compact-auto", true, "enable automatic context compaction")
 	defCompact := agent.DefaultCompactConfig()
 	evictAtPct := flag.Int("evict-at-pct", defCompact.EvictAtPct,
-		"context % at which to evict old tool output (stage 1+2)")
+		"context % at which to evict old tool output (stage 1+2); capped at the summary point minus 10% "+
+			"of the window, so values above 75 have no effect on large windows")
 	keepTurns := flag.Int("compact-keep-turns", defCompact.KeepTurns,
 		"recent user turns kept verbatim across summarization")
 	keepTools := flag.Int("compact-keep-tools", defCompact.KeepTools,
@@ -493,7 +494,6 @@ func runREPL(client *llm.Ref, reg *tools.Registry, temp float64, sysPrompt strin
 	reg.Register(agent.NewTaskTool(stream, reg, temp, confirm, agents, project))
 	registerSkillTool(reg, skills, stream, temp, confirm)
 	ag := agent.New(stream, reg, temp, confirm, sysPrompt)
-	reg.Register(agent.NewTodoTool(ag))
 	ag.SetHooks(runner)
 	ag.SetCompaction(compactCfg)
 	ag.WatchSkills(skills.Conditional())
@@ -575,7 +575,6 @@ func runPrint(o printRun) {
 	reg.Register(agent.NewTaskTool(stream, reg, temp, confirm, o.agents, o.project))
 	registerSkillTool(reg, o.skills, stream, temp, confirm)
 	ag := agent.New(stream, reg, temp, confirm, o.sysPrompt)
-	reg.Register(agent.NewTodoTool(ag))
 	ag.SetHooks(o.hooks)
 	ag.SetTurnBudget(o.turnBudget)
 	ag.SetCompaction(o.compactCfg)

@@ -178,9 +178,9 @@ func (r *Recorder) End(answer string, err error) {
 // original callbacks still run, so a front-end keeps its own output. A nil
 // Recorder returns ev untouched.
 //
-// Streaming text (OnContent, OnReasoning, OnAssistantMessage) and the plan
-// (OnTodoUpdate) are deliberately not recorded: the final answer is captured by
-// End, and the rest is the same content arriving token by token.
+// Streaming text (OnContent, OnReasoning, OnAssistantMessage) is deliberately not
+// recorded: the final answer is captured by End, and the rest is the same content
+// arriving token by token.
 func (r *Recorder) Wrap(ev agent.Events) agent.Events {
 	if r == nil {
 		return ev

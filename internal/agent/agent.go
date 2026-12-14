@@ -26,18 +26,10 @@ const (
 	// maxStopBlocks caps how many times a Stop hook may force more work in one
 	// turn, so a misbehaving hook cannot loop the agent forever.
 	maxStopBlocks = 3
-	// maxGuardTrips bounds how many times a turn may re-attempt an identical
-	// file edit that already failed before the turn is forced to a close. The
-	// first failure runs normally; each later identical retry is refused (a trip);
-	// after this many trips the model is thrashing, so we stop tool use entirely.
-	maxGuardTrips = 2
 )
 
-// deterministicEditTools are the file-mutating tools whose result is a pure
-// function of their arguments: an identical call that errored once cannot
-// succeed on retry, so the repeat guard refuses it. bash is deliberately
-// excluded - a command may fail transiently and legitimately be retried.
-var deterministicEditTools = map[string]bool{"edit_file": true, "write_file": true}
+// fileEditTools are the file tools whose successful call counts as progress; bash counts by its new output.
+var fileEditTools = map[string]bool{"edit_file": true, "write_file": true}
 
 // streamer is the subset of *llm.Client the agent needs (lets tests inject a fake).
 type streamer interface {
@@ -60,11 +52,10 @@ type ToolCallRef struct {
 type Events struct {
 	OnContent   func(delta string)
 	OnReasoning func(delta string)
-	// OnAssistantMessage fires when an assistant message is complete and the loop
-	// will run another step (it has tool calls, or the evaluator/Stop hook is
-	// pushing it onward). The UI commits this intermediate text to the timeline
-	// and clears its live preview, so a premature or mid-turn answer does not
-	// linger as the streaming tail beneath later tool output.
+	// OnAssistantMessage fires when an assistant message is complete and the loop will run another
+	// step (it has tool calls, or the Stop hook is pushing it onward). The UI commits this
+	// intermediate text to the timeline and clears its live preview, so a premature or mid-turn
+	// answer does not linger as the streaming tail beneath later tool output.
 	OnAssistantMessage func(content string)
 	// OnToolBatch fires once per assistant message that carries tool calls, with
 	// the model round and every call in it. It is the only place the batching is
@@ -87,8 +78,6 @@ type Events struct {
 	OnBudgetExhausted func(reason string)
 	// OnUsage reports the estimated tokens currently held in context.
 	OnUsage func(tokens int)
-	// OnTodoUpdate reports the model's working plan after each todo_write call.
-	OnTodoUpdate func(todos []TodoItem)
 	// OnAgent* bracket a delegated subagent run; id is the parent task tool
 	// call's ID, used to group the run's nested activity in the UI.
 	OnAgentStart func(id, agent, prompt string)
@@ -132,18 +121,6 @@ type Agent struct {
 	// Skill-scoped hooks active for this turn, owned per agent so a subagent's
 	// skill hooks never leak into a sibling or the parent. Reset each user turn.
 	skillHooks map[string][]hooks.Matcher
-	// todos is the model-maintained working plan, surfaced in the UI and used to
-	// arm the autonomous evaluator. Replaced wholesale by the todo_write tool.
-	todos []TodoItem
-	// failedEdits maps the signature of a file-editing tool call that errored this
-	// turn to its target path, so an identical retry (which cannot succeed - the
-	// file is unchanged) is refused instead of re-run. The path lets a later
-	// successful edit of the same file clear stale entries. A local model
-	// otherwise re-emits the same broken edit_file forever; see runToolCall.
-	// guardTrips counts how many such retries were refused this turn, used to
-	// force the turn to a close.
-	failedEdits map[string]string
-	guardTrips  int
 
 	// budget bounds one user turn when a front-end opts in (an unattended run).
 	budget TurnBudget
@@ -284,10 +261,9 @@ func (a *Agent) SetSystem(prompt string) {
 	a.messages = append([]llm.Message{{Role: llm.RoleSystem, Content: prompt}}, a.messages...)
 }
 
-// Reset clears the conversation back to just the system prompt and drops the
-// working plan and per-session state, as if the agent had just started. The
-// live system prompt (including mid-session additions like web-search guidance)
-// is kept.
+// Reset clears the conversation back to just the system prompt and drops the per-session state,
+// as if the agent had just started. The live system prompt (including mid-session additions like
+// web-search guidance) is kept.
 func (a *Agent) Reset() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -296,7 +272,6 @@ func (a *Agent) Reset() {
 		sys = a.messages[0]
 	}
 	a.messages = []llm.Message{sys}
-	a.todos = nil
 	a.sessionID = ""
 	a.compactSeq = 0
 	a.tokCache = nil
@@ -382,18 +357,12 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	defs := a.tools.Definitions()
 	a.mu.Lock()
 	a.approved, a.disallowed, a.activated = map[string]bool{}, map[string]bool{}, map[string]bool{}
-	a.failedEdits, a.guardTrips = map[string]string{}, 0
 	// Only the top-level agent resets skill hooks per turn; a subagent keeps the
 	// hooks seeded for it (e.g. a forked skill's own hooks) for its single run.
 	if a.subagentType == "" {
 		a.skillHooks = map[string][]hooks.Matcher{}
 	}
 	a.mu.Unlock()
-	// A new top-level turn starts fresh: a fully-completed plan from the previous
-	// task is cleared so the sidebar does not carry it over.
-	if a.subagentType == "" && a.clearTodosIfComplete() && ev.OnTodoUpdate != nil {
-		ev.OnTodoUpdate(a.Todos())
-	}
 	// UserPromptSubmit fires only for the top-level agent (a real user prompt).
 	if a.subagentType == "" && a.hooks != nil {
 		dec := a.fireHooks(ctx, hooks.EventUserPromptSubmit, hooks.Input{Prompt: userInput}, ev)
@@ -410,10 +379,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 	a.reportUsage(ev)
 
 	stopBlocks := 0
-	autoContinues := 0
-	// An overflow is retried once after a trim, and an empty reply nudged once a turn.
-	overflowed, nudged := false, false
-	lastPlanSig := "" // plan state at the last auto-continue, to detect no progress
+	// An overflow is retried once after a trim.
+	overflowed := false
 	modelRounds, toolCalls, idleRounds := 0, 0, 0
 	repeatedTools := map[string]int{}
 	seen := map[[sha256.Size]byte]bool{} // edits and command outputs, for progress
@@ -464,68 +431,16 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 		a.messages = append(a.messages, withValidArgs(assistant))
 		a.reportUsage(ev)
 
-		if assistant.FinishReason == "repetition" {
-			notice(ev, "detected repeating output - forcing an answer")
-			return a.forceAnswer(ctx, ev)
-		}
 		if assistant.FinishReason == "length" {
 			notice(ev, "response hit the token cap (see --max-tokens); it may be truncated")
 		}
 
-		if len(assistant.ToolCalls) == 0 && strings.TrimSpace(assistant.Content) == "" && !nudged {
-			// A reasoning model can spend its whole answer on thinking and say nothing. That is
-			// not an answer: drop it and ask once for an action.
-			nudged = true
-			stepDone(ev, "")
-			a.messages = a.messages[:len(a.messages)-1]
-			if last := &a.messages[len(a.messages)-1]; last.Role == llm.RoleUser {
-				last.Content += "\n\n" + emptyReplyNudge // keep user and assistant turns alternating
-			} else {
-				a.messages = append(a.messages, llm.Message{Role: llm.RoleUser, Content: emptyReplyNudge})
-			}
-			notice(ev, "the reply was empty - asking the model to act")
-			continue
-		}
 		if len(assistant.ToolCalls) == 0 {
 			// A message delivered while this round was in flight must not be lost to
 			// the turn ending: the caller was told it was taken, and it queues no
 			// turn of its own. Keep looping so the model answers it.
 			if a.hasInjected() {
 				continue
-			}
-			// Autonomous evaluator: when an open plan remains and the model stopped
-			// without asking the user, a controller pass decides whether to push it
-			// to keep working. Only the top-level agent self-continues, and only up
-			// to maxAutoContinue times per turn. The plan is re-evaluated only when
-			// it changed since the last push - an unchanged plan means no progress,
-			// so stop instead of paying for another classification.
-			if a.subagentType == "" && autoContinues < maxAutoContinue && a.hasOpenPlan() {
-				if sig := summarizePlan(a.Todos()); sig != lastPlanSig {
-					intent, evalErr := a.evaluate(ctx, assistant.Content)
-					if evalErr != nil {
-						msg := "autonomous evaluator unavailable; stopping with open plan: " + evalErr.Error()
-						notice(ev, msg)
-						assistant.Content = appendStatusLine(assistant.Content, "Evaluator unavailable; stopping with open plan.")
-						a.messages[len(a.messages)-1].Content = assistant.Content
-					} else {
-						switch intent {
-						case intentContinue:
-							autoContinues++
-							lastPlanSig = sig
-							stepDone(ev, assistant.Content)
-							notice(ev, "plan has open steps - continuing")
-							a.messages = append(a.messages,
-								llm.Message{Role: llm.RoleUser, Content: a.continueNudge()})
-							continue
-						case intentDone:
-							// The model reported the task done; reconcile the plan so the
-							// sidebar does not show stale open steps it forgot to close.
-							if a.completeOpenTodos() && ev.OnTodoUpdate != nil {
-								ev.OnTodoUpdate(a.Todos())
-							}
-						}
-					}
-				}
 			}
 			event, in := hooks.EventStop, hooks.Input{}
 			if a.subagentType != "" {
@@ -550,9 +465,8 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			return a.budgetExhausted(ev, fmt.Sprintf("tool-call budget exhausted (%d)", budget.MaxToolCalls),
 				modelRounds, toolCalls), nil
 		}
-		warn := make([]bool, len(assistant.ToolCalls))
 		if budget.MaxRepeatedToolCalls > 0 {
-			for i, tc := range assistant.ToolCalls {
+			for _, tc := range assistant.ToolCalls {
 				sig := tc.Function.Name + "\x00" + tc.Function.Arguments
 				repeatedTools[sig]++
 				if repeatedTools[sig] > budget.MaxRepeatedToolCalls {
@@ -560,7 +474,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 					return a.budgetExhausted(ev, "repeated tool-call budget exhausted for "+tc.Function.Name,
 						modelRounds, toolCalls), nil
 				}
-				warn[i] = repeatedTools[sig] == repeatWarnAt && budget.MaxRepeatedToolCalls > repeatWarnAt
 			}
 		}
 		toolCalls += len(assistant.ToolCalls)
@@ -583,7 +496,7 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			// Progress is a working edit not made before, or a command output not seen before; the
 			// digits are dropped so that timings in a test's output do not make every run new.
 			name := tc.Function.Name
-			if edit := deterministicEditTools[name]; edit && !strings.HasPrefix(results[i], "error: ") ||
+			if edit := fileEditTools[name]; edit && !strings.HasPrefix(results[i], "error: ") ||
 				name == "bash" {
 				key := sha256.Sum256([]byte(name + "\x00" + tc.Function.Arguments))
 				if !edit {
@@ -596,11 +509,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 					}
 				}
 			}
-			if warn[i] {
-				results[i] += fmt.Sprintf("\n\n[You have made this exact call %d times since your last edit, so "+
-					"its result will not change. Do something different, or finish. At %d the run stops.]",
-					repeatWarnAt, budget.MaxRepeatedToolCalls+1)
-			}
 			a.messages = append(a.messages, llm.Message{
 				Role:       llm.RoleTool,
 				ToolCallID: tc.ID,
@@ -609,17 +517,6 @@ func (a *Agent) RunWithImages(ctx context.Context, userInput string, images []ll
 			})
 		}
 		a.reportUsage(ev)
-
-		// The model is re-attempting identical edits that already failed and the
-		// refusals are not redirecting it. Stop tool use and force a final answer
-		// so the turn ends instead of looping to the context limit or timeout.
-		a.mu.Lock()
-		trips := a.guardTrips
-		a.mu.Unlock()
-		if trips >= maxGuardTrips {
-			notice(ev, "repeated identical failing edits - forcing an answer")
-			return a.forceAnswer(ctx, ev)
-		}
 	}
 }
 
@@ -650,25 +547,6 @@ func (a *Agent) call(ctx context.Context, defs []llm.Tool, ev Events) (llm.Messa
 	return msg, err
 }
 
-// forceAnswer asks the model for a final answer with tools disabled, so a loop
-// or step-limit ends with text rather than an error.
-func (a *Agent) forceAnswer(ctx context.Context, ev Events) (string, error) {
-	a.messages = append(a.messages, llm.Message{
-		Role:    llm.RoleUser,
-		Content: "Stop calling tools. Using only what you have already gathered, give your best final answer now.",
-	})
-	assistant, err := a.call(ctx, nil, ev)
-	if err != nil {
-		return "", err
-	}
-	a.messages = append(a.messages, assistant)
-	return assistant.Content, nil
-}
-
-// emptyReplyNudge follows a reply with neither text nor a tool call.
-const emptyReplyNudge = "Your last reply was empty: no text and no tool call, so your thinking probably " +
-	"used up the reply. Think briefly. Take the next step now with one tool call, or give your final answer."
-
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -691,22 +569,6 @@ func (a *Agent) stopStatus(reason string, rounds, calls int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Budget exhausted: %s. I stopped this turn before it could loop indefinitely.\n\n"+
 		"- Model rounds: %d, tool calls: %d this turn\n", reason, rounds, calls)
-	if todos := a.Todos(); len(todos) > 0 {
-		done, now := 0, ""
-		for _, t := range todos {
-			switch t.Status {
-			case TodoCompleted:
-				done++
-			case TodoInProgress:
-				now = t.Text
-			}
-		}
-		fmt.Fprintf(&b, "- Todo: %d of %d done", done, len(todos))
-		if now != "" {
-			fmt.Fprintf(&b, "; in progress: %s", now)
-		}
-		b.WriteString("\n")
-	}
 	if last := a.lastToolCalls(3); len(last) > 0 {
 		b.WriteString("- Last tool calls: " + strings.Join(last, "; ") + "\n")
 	}
@@ -781,14 +643,6 @@ func (a *Agent) budgetStop(ctx context.Context, ev Events, reason string, rounds
 	}
 	a.messages = append(a.messages, assistant)
 	return assistant.Content, nil
-}
-
-func appendStatusLine(content, status string) string {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return "[status: " + status + "]"
-	}
-	return content + "\n\n[status: " + status + "]"
 }
 
 // stepDone signals that the current assistant message is final for this step and
@@ -1013,39 +867,6 @@ func (a *Agent) runToolCall(ctx context.Context, tc llm.ToolCall, callID string,
 		return res
 	}
 
-	// Repeat guard: a file edit identical to one that already failed this turn
-	// cannot succeed (the file is unchanged), so refuse it instead of re-running.
-	// This breaks the local model's habit of re-emitting the same broken
-	// edit_file forever. The guidance steers it to re-copy old_string exactly or
-	// fall back to write_file. editPath lets a later successful edit to the same
-	// file clear these records, since changing the file can make a prior failure
-	// valid again.
-	var editSig, editPath string
-	if deterministicEditTools[name] {
-		editSig = name + "\x00" + string(rawArgs)
-		var pa struct {
-			Path string `json:"path"`
-		}
-		_ = json.Unmarshal(rawArgs, &pa)
-		editPath = pa.Path
-		a.mu.Lock()
-		_, failed := a.failedEdits[editSig]
-		if failed {
-			a.guardTrips++
-		}
-		a.mu.Unlock()
-		if failed {
-			res := "error: this exact " + name + " call already failed above with the " +
-				"same arguments; re-running it cannot succeed. Re-read the file and copy " +
-				"old_string EXACTLY as it appears (every space, tab, and newline must match), " +
-				"or use write_file with the file's full new contents instead."
-			if ev.OnToolEnd != nil {
-				ev.OnToolEnd(callID, name, res, nil)
-			}
-			return res
-		}
-	}
-
 	pre := a.fireHooks(ctx, hooks.EventPreToolUse, hooks.Input{ToolName: name, ToolInput: rawArgs}, ev)
 	if pre.Block {
 		res := "error: tool call blocked by a PreToolUse hook: " + pre.Reason
@@ -1076,22 +897,6 @@ func (a *Agent) runToolCall(ctx context.Context, tc llm.ToolCall, callID string,
 	ctx = WithActivation(ctx, agentActivation{a})
 	ctx = WithHooks(ctx, a.hooks)
 	result, err := tool.Run(ctx, rawArgs)
-	if deterministicEditTools[name] {
-		a.mu.Lock()
-		if err != nil {
-			a.failedEdits[editSig] = editPath
-		} else if editPath != "" {
-			// A successful edit changed this file, so earlier failures against the
-			// same path may now match. Drop them so a legitimate retry is not
-			// refused (the guard only exists to stop futile identical repeats).
-			for sig, p := range a.failedEdits {
-				if p == editPath {
-					delete(a.failedEdits, sig)
-				}
-			}
-		}
-		a.mu.Unlock()
-	}
 	if err != nil {
 		result = "error: " + err.Error()
 	}
@@ -1118,9 +923,6 @@ func (a *Agent) runToolCall(ctx context.Context, tc llm.ToolCall, callID string,
 		result += "\n\n[PostToolUse hook]: " + post.Reason
 	}
 	result = clipToolResult(result)
-	if name == TodoToolName && ev.OnTodoUpdate != nil {
-		ev.OnTodoUpdate(a.Todos())
-	}
 	if name != TaskToolName && ev.OnToolEnd != nil {
 		ev.OnToolEnd(callID, name, result, err)
 	}

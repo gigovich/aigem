@@ -178,13 +178,25 @@ test('rows that are not tool rows keep their label', () => {
     { seq: 1, kind: EventKind.UserMessage, text: 'look', images: 2 },
     { seq: 2, kind: EventKind.AgentStart, id: 'a', name: 'code-writer', text: 'go' },
     { seq: 3, kind: EventKind.AgentEnd, id: 'a', text: 'done', tokens: 1200 },
-    { seq: 4, kind: EventKind.Todo, todos: [{ text: 'a' }, { text: 'b' }] },
     { seq: 5, kind: EventKind.ApprovalResolved, id: 'ap-1', decision: 'once', by: 'tab w1kz' },
   ].map((e) => toRow({ ...at, ...e } as RunEvent)!)
   render(<EventStream rows={rows} label="Run" />)
-  for (const label of ['2 images', 'code-writer', '1,200 tok', '2 items', 'by tab w1kz']) {
+  for (const label of ['2 images', 'code-writer', '1,200 tok', 'by tab w1kz']) {
     expect(screen.getByText(label)).toBeInTheDocument()
   }
+})
+
+test('a legacy todo event draws no row', () => {
+  const todo = {
+    seq: 1,
+    time: '2026-12-07T12:00:00Z',
+    kind: 'todo' as RunEvent['kind'],
+    todos: [{ text: 'x', status: 'pending' }],
+  }
+  const { rows } = applyAll(emptyRun(), [todo])
+  render(<EventStream rows={rows} label="Run" />)
+  expect(screen.queryByText(/todo/i)).toBeNull()
+  expect(screen.queryByText(/Plan updated/)).toBeNull()
 })
 
 // The screenshot's own lines: a Vitest run whose output the daemon captured

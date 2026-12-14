@@ -557,3 +557,23 @@ func TestRemoveJournalRefusesAnIdThatIsAPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAJournalWithAnOldTodoEventStillLoads(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir, err := journalDir("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := `{"seq":1,"kind":"todo","todos":[{"content":"step","status":"in_progress"}]}` + "\n" +
+		`{"seq":2,"kind":"turn_end","text":"done"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := ReadJournal("old", 0)
+	if err != nil || len(evs) != 2 || evs[1].Kind != KindTurnEnd || evs[1].Text != "done" {
+		t.Fatalf("ReadJournal = %+v, %v", evs, err)
+	}
+}

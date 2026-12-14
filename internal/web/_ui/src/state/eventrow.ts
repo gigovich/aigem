@@ -56,6 +56,8 @@ const SILENT = new Set<string>([
   EventKind.Usage,
   EventKind.Presence,
   EventKind.Desync,
+  // old journals still carry this kind
+  'todo',
 ])
 
 /**
@@ -210,15 +212,6 @@ export function toRow(e: RunEvent): EventRow | null {
         color: 'var(--danger)',
         text: e.error || e.text || 'Failed',
         phase: true,
-      }
-    case EventKind.Todo:
-      return {
-        ...base,
-        glyph: '≡',
-        color: 'var(--primary)',
-        text: 'Plan updated',
-        meta: `${e.todos?.length ?? 0} items`,
-        level: 1,
       }
     case EventKind.BudgetExhausted:
       return {

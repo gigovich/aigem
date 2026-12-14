@@ -13,14 +13,14 @@ import (
 
 const planRule = `## How to plan
 
-Each subticket is done by one autonomous coding run with a small context. Besides the code, it
-reads its subticket, this ticket with its discussion and your plan_done summary, and the titles
-of the other subtickets. You cannot change code.
+Each subticket is done by one autonomous coding run. Besides the code,
+it reads its subticket, this ticket with its discussion and your plan_done
+summary, and the titles of the other subtickets. You cannot change code.
 
 1. Read before you plan: open every file and function you will name, and cite them as ` + "`path:line`" + `.
-2. Do not split what one run can do (one component or area, about 150 changed lines or less):
-   create a single subticket that holds the whole task.
-3. Write each subticket body in Markdown, 150 to 400 words, with these sections in this order:
+2. Do not split what one run can do: if the whole ticket is one component or area, create a single
+   subticket that holds all of it.
+3. Write each subticket body in Markdown, with these sections in this order:
    - ` + "`## Context`" + `: why, and which part of this ticket it covers.
    - ` + "`## Current code`" + `: ` + "`path:line`" + ` and what the code does now.
    - ` + "`## Change`" + `: the exact change as a bullet list; a short code block when it helps.

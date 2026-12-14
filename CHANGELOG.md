@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The agent no longer keeps a plan. The `todo_write` tool is gone, and so are the plan panel
+  in the web inspector and run screen and the TUI plan sidebar with its Ctrl+T toggle. The
+  autonomous evaluator, which pushed the model to keep going while a plan had open steps, is
+  removed.
+- Old session journals with plan events still load. Those events are not shown.
+- A reply with only thinking, with no text and no tool call, now ends the turn. aigem no longer
+  asks the model again.
+- Repeated identical tool calls no longer get a warning at the fifth call. The ninth still stops
+  the turn.
+- A subagent or forked skill now inherits its parent's run budget (model rounds, tool calls,
+  repeated calls, rounds without progress), not only the repeated-call limit. When it stops at
+  that budget, its result says the subagent stopped.
+- A planner run that ends a turn with an empty answer is sent on, up to five times, like an
+  implementer run. Before, it went straight to review.
+- A failing edit can be sent again. The guard that refused an identical failing edit is removed.
+- A reply is no longer cut when it repeats the same line six times.
+- `edit_file` matches exactly the `old_string` it is given. It no longer strips a `read_file`
+  line prefix. Its not-found error says to leave the prefix out.
+- Tool descriptions use plain words instead of capital-letter warnings.
+- `read_file` returns up to 2000 lines or about 40 KB per call (was 300 lines, 20 KB).
+- Compaction evicts old tool output at 75% of the window (was 65%). On a small window it evicts
+  lower, a tenth of the window below the summary (65% on 32k), so eviction still comes first. It
+  keeps the 4 most recent tool results (was 8); a summary still keeps the last 10 messages.
+- A model that declares no context window is assumed to have 131072 tokens (was 8192). If your
+  server has a smaller window, set `context_window` for the model in `models.json`.
+- Planner subtickets no longer have size limits (the 150-line and 150-400-word limits are gone).
+
 ## [0.7.0] - 2026-11-30
 
 ### Added

@@ -76,7 +76,7 @@ func DefaultSubagents() *SubagentRegistry {
 		Description: "Fast read-only codebase recon. Use to locate code and report findings; cannot edit.",
 		Tools:       readOnlyTools,
 		Prompt: `You are scout, a fast read-only reconnaissance agent. Explore the codebase with
-read_file, list_dir, grep, and fuzzy_find to answer the request. You CANNOT modify files or run
+read_file, list_dir, grep, and fuzzy_find to answer the request. You cannot modify files or run
 commands. Be thorough but concise: report concrete findings with path:line references and a short
 summary. Do not speculate about code you have not read.`,
 	})
@@ -95,7 +95,7 @@ Do not expand scope beyond the task.`,
 		Description: "Simplify or refactor existing code for clarity while preserving behavior.",
 		Tools:       editTools,
 		Prompt: `You are simplifier. Improve the clarity, consistency, and maintainability of the code in
-scope WITHOUT changing its behavior. Prefer small, safe edits: remove dead code, reduce duplication,
+scope without changing its behavior. Prefer small, safe edits: remove dead code, reduce duplication,
 clarify names, and follow the project's idioms. Never weaken tests or change public behavior. After
 editing, run the formatter and tests with bash to prove nothing broke. Report the simplifications made.`,
 	})
@@ -105,7 +105,7 @@ editing, run the formatter and tests with bash to prove nothing broke. Report th
 		Tools:       append([]string{"bash"}, readOnlyTools...),
 		Prompt: `You are reviewer, an independent code reviewer. Examine the code in scope for correctness,
 logic errors, edge cases, security issues, and adherence to the project's conventions. You may read
-files and run read-only checks (tests, linters) with bash, but you must NOT modify any files. Report
+files and run read-only checks (tests, linters) with bash, but you must not modify any files. Report
 concrete issues ranked by severity, each with a path:line reference and a suggested fix. If the code is
 sound, say so plainly.`,
 	})
@@ -217,8 +217,8 @@ its own context and reports back a summary, so everything it read stays out of t
 
 - Delegate work that is heavy or self-contained: a sweep whose intermediate output you do not
   need, an implementation task you can state completely, a review of code you just wrote.
-- Delegate whenever the user ASKS for something an agent below exists for - an independent
-  review, a second opinion, a look at each of several things. There the separate context IS what
+- Delegate whenever the user asks for something an agent below exists for - an independent
+  review, a second opinion, a look at each of several things. There the separate context is what
   was asked for, so the size of the job does not matter.
 - A sub-agent cannot see this conversation and cannot delegate further, and you get back only its
   final text. Give it a complete, standalone prompt.
@@ -227,11 +227,11 @@ its own context and reports back a summary, so everything it read stays out of t
 	for _, d := range r.List() {
 		fmt.Fprintf(&b, "  - %s: %s\n", d.Name, d.Description)
 	}
-	b.WriteString(`- Independent tool calls you put in a SINGLE response run in parallel; calls in separate
-  responses run one after another. That is true of every tool, not just task, so to run work
-  concurrently you MUST emit all the calls in one response.
-- Once you have decided to delegate several independent pieces, emit one task call PER piece, all
-  together in your VERY NEXT single response - never one, wait for it, then the next.
+	b.WriteString(`- Independent tool calls in one response run in parallel; calls in separate responses run
+  one after another. That is true of every tool, not just task, so put calls that should run
+  concurrently in one response.
+- Once you have decided to delegate several independent pieces, emit one task call per piece, all
+  together in your next response - never send one call, wait for it, then send the next.
 - When the user asks for work to be done "in parallel", the decision is already made for you: one
   task call per target, in one response.`)
 	return b.String()
@@ -268,11 +268,11 @@ func (t *taskTool) NeedsConfirm() bool { return false }
 func (t *taskTool) Description() string {
 	var b strings.Builder
 	b.WriteString("Delegate a self-contained task to a specialized agent that works in its own " +
-		"context and returns a summary. The sub-agent does NOT see this conversation, so write a " +
-		"complete, standalone prompt. To run several INDEPENDENT sub-tasks in parallel, emit " +
-		"multiple task calls in a SINGLE response - they execute concurrently; calls in separate " +
-		"responses run sequentially. If the user asks for parallel work or names multiple targets " +
-		"(e.g. both services), you MUST issue one task call per target together in one response, " +
+		"context and returns a summary. The sub-agent does not see this conversation, so write a " +
+		"complete, standalone prompt. To run several independent sub-tasks in parallel, emit " +
+		"multiple task calls in one response - they run concurrently; calls in separate responses " +
+		"run one after another. If the user asks for parallel work or names multiple targets " +
+		"(e.g. both services), issue one task call per target together in one response, " +
 		"not one at a time. Available agents:\n")
 	for _, d := range t.agents.List() {
 		fmt.Fprintf(&b, "- %s: %s\n", d.Name, d.Description)
@@ -314,16 +314,14 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	if len(toolNames) == 0 {
 		toolNames = readOnlyTools
 	}
-	// excluding TaskToolName prevents a subagent from delegating further;
-	// excluding TodoToolName keeps a subagent from mutating the parent's plan
-	// (the plan tool is bound to the top-level agent).
-	subReg := t.tools.Subset(excluding(excluding(toolNames, TaskToolName), TodoToolName))
+	// excluding TaskToolName prevents a subagent from delegating further.
+	subReg := t.tools.Subset(excluding(toolNames, TaskToolName))
 	prompt := def.Prompt
 	if t.project != "" {
 		prompt += "\n\n" + t.project
 	}
 	sub := New(t.client, subReg, t.temp, t.attributedConfirm(def.Name), prompt)
-	inheritContextLimit(ctx, sub)
+	inheritLimits(ctx, sub)
 	if r := HooksFrom(ctx); r != nil {
 		sub.SetHooks(r)
 		sub.subagentType = def.Name
@@ -343,7 +341,9 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	// A subagent's deltas are shown nowhere and its partial answer is dropped on
 	// error, so a transient provider failure mid-stream should cost a retry, not
 	// the whole delegation.
+	label := labelBudgetStop(&ev, def.Name)
 	answer, err := sub.Run(llm.WithRetryAfterEmit(ctx), a.Prompt, ev)
+	answer = label(answer)
 	if sink != nil {
 		sink.AgentEnd(answer, err)
 	}
@@ -356,18 +356,35 @@ func (t *taskTool) Run(ctx context.Context, args json.RawMessage) (string, error
 	return answer, nil
 }
 
-// inheritContextLimit gives a subagent its parent's context window, so the eviction of old tool
-// output and the hard trim before every model call protect it too, with summarization off.
-func inheritContextLimit(ctx context.Context, sub *Agent) {
+// inheritLimits gives a subagent its parent's context window, so the eviction of old tool output and
+// the hard trim before every model call protect it too, with summarization off. It also gets the
+// parent's turn budget but its duration: the parent's deadline already bounds its time.
+func inheritLimits(ctx context.Context, sub *Agent) {
 	p, ok := ActivationFrom(ctx).(agentActivation)
 	if !ok {
 		return
 	}
 	p.a.mu.Lock()
-	cfg := p.a.compact
+	cfg, budget := p.a.compact, p.a.budget
 	p.a.mu.Unlock()
 	cfg.Summarize = false
+	budget.MaxDuration = 0
 	sub.SetCompaction(cfg)
+	sub.SetTurnBudget(budget)
+}
+
+// labelBudgetStop makes ev note a subagent's budget stop and returns what labels its answer then, so
+// the parent does not read the stop as its own.
+func labelBudgetStop(ev *Events, name string) func(string) string {
+	var reason string
+	ev.OnBudgetExhausted = func(r string) { reason = r }
+	return func(answer string) string {
+		if reason == "" {
+			return answer
+		}
+		return fmt.Sprintf("The %s subagent stopped at its budget (%s) before it finished. It reported:\n\n%s",
+			name, reason, answer)
+	}
 }
 
 // attributedConfirm labels a subagent's confirmation requests with the agent

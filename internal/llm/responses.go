@@ -335,7 +335,6 @@ func parseResponsesStream(r io.Reader, provider string, onEvent func(StreamEvent
 	calls := map[int]*ToolCall{} // keyed by output_index
 	var order []int
 	var reasoning []json.RawMessage // raw reasoning items, for next-turn replay
-	var loop loopDetector
 
 	for data, err := range readSSEData(r, 8*1024*1024) {
 		if err != nil {
@@ -348,11 +347,9 @@ func parseResponsesStream(r io.Reader, provider string, onEvent func(StreamEvent
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			return out, usage, fmt.Errorf("responses: decode event: %w", err)
 		}
-		var contentDelta string
 		switch ev.Type {
 		case "response.output_text.delta":
 			out.Content += ev.Delta
-			contentDelta = ev.Delta
 			onEvent(StreamEvent{Content: ev.Delta})
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			out.ReasoningContent += ev.Delta
@@ -401,13 +398,6 @@ func parseResponsesStream(r io.Reader, provider string, onEvent func(StreamEvent
 			usage = decodeResponseUsage(ev.Response)
 		case "response.failed", "response.error", "error":
 			return out, usage, fmt.Errorf("responses: stream error: %s", data)
-		}
-		// Only final-answer text feeds the loop detector; reasoning summaries
-		// legitimately repeat phrasing and must not trip it.
-		if loop.feed(contentDelta) {
-			out.FinishReason = "repetition"
-			onEvent(StreamEvent{FinishReason: "repetition"})
-			break
 		}
 	}
 

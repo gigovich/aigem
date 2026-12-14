@@ -8,7 +8,7 @@ import type { RunSocketState } from '@/lib/socket'
 import { explain, refresh, setBanner, useApp } from '@/state/app'
 import { usePublishInspector } from '@/state/inspector'
 import { visibleRows } from '@/state/eventrow'
-import { agentTree, liveStatus, planRows } from '@/state/run'
+import { agentTree, liveStatus } from '@/state/run'
 import type { RunView } from '@/state/run'
 import { SegmentedControl } from '@/ui/SegmentedControl'
 import { AgentTree } from '@/ui/AgentTree'
@@ -17,7 +17,6 @@ import { EmptyState } from '@/ui/EmptyState'
 import { EventStream } from '@/ui/EventStream'
 import { FieldList } from '@/ui/FieldList'
 import { ProgressBar } from '@/ui/ProgressBar'
-import { Rows } from '@/ui/Rows'
 import { StatusChip } from '@/ui/StatusChip'
 import { BlobDialog } from './BlobDialog'
 import { Changes } from './Changes'
@@ -98,7 +97,6 @@ export function Run({ run, runId, state, send }: Props) {
       title: run.title || record.title || 'Untitled run',
       status: liveStatus(record, run),
       fields: [...fields, { key: 'root', value: record.root ?? '—' }],
-      plan: planRows(run.todos),
       progress: run.ctxSize > 0 ? { used: run.contextTokens, total: run.ctxSize } : undefined,
       listTitle: files.length > 0 ? 'Files touched' : undefined,
       list: files,
@@ -224,13 +222,6 @@ export function Run({ run, runId, state, send }: Props) {
               Agent tree
             </h2>
             <AgentTree nodes={tree} selected={agent} onSelect={setAgent} />
-
-            {run.todos.length > 0 && (
-              <>
-                <div aria-hidden="true" className="h-px bg-line" />
-                <Rows title="Plan" rows={planRows(run.todos)} heading="h2" fallbackMeta="pending" />
-              </>
-            )}
 
             <div aria-hidden="true" className="h-px bg-line" />
             <div className="p-3">

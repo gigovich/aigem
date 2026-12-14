@@ -13,7 +13,6 @@
 | `Esc`                        | interrupt the turn (cancels generation and running `bash`) |
 | `Ctrl+O`                     | show/hide tool output (the `⤷` result preview)            |
 | `Ctrl+V`                     | paste, including an image from the clipboard              |
-| `Ctrl+T`                     | show/hide the todo panel                                  |
 | `Shift+Tab`                  | toggle auto mode                                          |
 | `Ctrl+C`                     | quit                                                      |
 
@@ -86,12 +85,14 @@ Long sessions are kept inside the context window by a three-stage cascade that e
 context fills. The context window comes from the selected model and follows a `/model` switch;
 `--ctx-size` is only the fallback for a model that advertises none:
 
-1. At `--evict-at-pct` (default 65%) old `read_file` and tool outputs are replaced with an `[output
-   elided to save context - re-run <tool> to retrieve it]` placeholder. The tool call itself is
-   kept, and the most recent `--compact-keep-tools` results plus the verbatim tail stay intact. Each
-   eviction makes a local server read the whole prompt again (about 50 s for qwen), so when the
-   context would still be above 50% (15 points below the trigger) it also drops every older result
-   but the newest, and the next eviction is far off.
+1. At `--evict-at-pct` (default 75%) old `read_file` and tool outputs are replaced with an `[output
+   elided to save context - re-run <tool> to retrieve it]` placeholder. On a small window the
+   trigger is lower, a tenth of the window below the summary (65% on 32k), so eviction still comes
+   first. The tool call itself is kept, and the most recent `--compact-keep-tools` results plus the
+   verbatim tail stay intact. Each eviction makes a local server read the whole prompt again (on a
+   slow local model this can take a while), so when the context would still be above 15 points
+   below the trigger it also drops every older result but the newest, and the next eviction is far
+   off.
 2. The same pass drops any `read_file` output that a later read of the same file covers (the same
    lines or more), and any read of a file edited since.
 3. When the context comes within a reserve of the window, older turns are summarized into a single
@@ -121,8 +122,7 @@ result but the newest, halves the largest message, cuts the largest ones to 70% 
 retries; a second overflow in a row ends the turn.
 
 A reply with neither text nor a tool call (a reasoning model that spent its whole answer on
-thinking) is not taken as the answer: aigem asks once, in the same turn, for one step or the
-final answer.
+thinking) ends the turn with an empty answer.
 
 `/compact [instructions]` summarizes on demand; optional instructions tell the
 model what to preserve. aigem validates the returned `<summary>` structure before
@@ -137,20 +137,14 @@ permissions to `~/.local/state/aigem/sessions/<id>.precompact-<n>.json`, and a
 
 ## Runaway handling
 
-Two guards keep the agent from spinning:
-
-- **Live repetition detection** aborts a response as soon as the model emits the
-  same line about six times in a row - a common "thinking" loop - then forces a
-  final answer.
-- **`--max-tokens`** caps each response, so unbounded generation cannot run
-  forever. A truncated response shows a notice.
+**`--max-tokens`** caps each response, so unbounded generation cannot run
+forever. A truncated response shows a `⚠` notice. The cap is not applied on the
+ChatGPT subscription (Responses) backend, because that server rejects the field.
 
 Interactive turns keep unbounded tool-loop behavior, because a human can press
 `Esc` or `Ctrl+C`. Unattended `-p` turns enforce the
 [turn budgets](security.md#turn-budgets), returning `Budget exhausted: ...` when a
 loop exceeds them.
-
-Each guard shows a `⚠` notice when it fires.
 
 ## Rendering and theme
 

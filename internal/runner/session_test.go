@@ -133,10 +133,8 @@ func TestNewSessionRegistersTheAgentsOwnTools(t *testing.T) {
 	if s.Tools != reg {
 		t.Fatal("the session reports a registry it was not built with")
 	}
-	for _, name := range []string{agent.TaskToolName, agent.TodoToolName} {
-		if _, ok := reg.Get(name); !ok {
-			t.Fatalf("expected %s in the registry, got %v", name, reg.Names())
-		}
+	if _, ok := reg.Get(agent.TaskToolName); !ok {
+		t.Fatalf("expected %s in the registry, got %v", agent.TaskToolName, reg.Names())
 	}
 }
 
@@ -645,7 +643,7 @@ func TestSpecContextWindowReachesTheAgent(t *testing.T) {
 
 	d := drive(t, s)
 	// Long enough that the conversation cannot fit the window it was given.
-	if err := s.Local.Submit(strings.Repeat("filler text ", 200), nil); err != nil {
+	if err := s.Local.Submit(strings.Repeat("filler text ", 260), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitForNotice(t, d, "to fit the context window",
@@ -676,8 +674,8 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 
 	d := drive(t, s)
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 	if err := s.Local.Submit("and now the next turn", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -687,10 +685,12 @@ func TestSpecAutoCompactionReachesTheAgent(t *testing.T) {
 }
 
 // waitForNotice consumes events until a notice matches, failing on the turn
-// ending first rather than waiting for a deadline that would say less.
+// ending first rather than waiting for a deadline that would say less. It then
+// waits for the turn to end, so cleanup never cancels a request in flight.
 func waitForNotice(t *testing.T, d *driver, substr, whenTurnEnds string) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
+	seen := false
 	for {
 		select {
 		case ev, ok := <-d.ch:
@@ -698,9 +698,12 @@ func waitForNotice(t *testing.T, d *driver, substr, whenTurnEnds string) {
 				t.Fatal("the session closed mid-turn")
 			}
 			if ev.Kind == uisession.KindNotice && strings.Contains(ev.Text, substr) {
-				return
+				seen = true
 			}
 			if ev.Kind == uisession.KindTurnEnd {
+				if seen {
+					return
+				}
 				t.Fatal(whenTurnEnds)
 			}
 		case <-deadline:
@@ -738,21 +741,33 @@ func TestNewSessionTakesOverTheRegistry(t *testing.T) {
 }
 
 // A registry belongs to one conversation. Building a second session on it
-// would rebind the delegation, skill and todo tools to the second agent, so the
+// would rebind the delegation and skill tools to the second agent, so the
 // first session's registry would drive the second session's turns and route its
 // approvals to the wrong clients - with nothing to see.
 func TestNewSessionRefusesARegistryThatAlreadyHasASession(t *testing.T) {
-	_, reg := newEnvAndTools(t, project(t))
-
-	first := runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
-	t.Cleanup(first.Local.Close)
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a second session was built on the first session's registry")
+	cwd := project(t)
+	writeSkill(t, cwd, "lint", "---\nname: lint\ndescription: run the linter\n---\nRun it.\n")
+	if err := skill.ApproveProject(cwd); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := newEnvAndTools(t, cwd)
+	for name, spec := range map[string]runner.Spec{"agents": {Agents: env.Agents}, "skills": {Skills: env.Skills}} {
+		reg, err := env.NewTools()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
+		spec.Tools, spec.Backend = reg, deadBackend()
+		first := runner.NewSession(spec)
+		t.Cleanup(first.Local.Close)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: a second session was built on the first session's registry", name)
+				}
+			}()
+			runner.NewSession(runner.Spec{Tools: reg, Backend: deadBackend()})
+		}()
+	}
 }
 
 // A zero window in the compaction settings does not mean "use the default" - it
@@ -773,8 +788,8 @@ func TestCompactionInheritsTheSessionsContextWindow(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 
 	d := drive(t, s)
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 	if err := s.Local.Submit("and now the next turn", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -852,8 +867,8 @@ func TestSwitchModelUsesWhatTheSessionWasBuiltWith(t *testing.T) {
 	t.Cleanup(s.Local.Close)
 	d := drive(t, s)
 
-	d.turn(strings.Repeat("filler text ", 200))
-	d.turn(strings.Repeat("more filler ", 200))
+	d.turn(strings.Repeat("filler text ", 260))
+	d.turn(strings.Repeat("more filler ", 260))
 
 	info, err := s.Local.SwitchModel("local/switched-model", false)
 	if err != nil {
@@ -875,7 +890,6 @@ func TestSwitchModelUsesWhatTheSessionWasBuiltWith(t *testing.T) {
 	waitForNotice(t, d, "compact",
 		"nothing compacted after the switch: the compaction policy did not follow the "+
 			"session onto the new model's window")
-	waitFor(t, d.ch, uisession.KindTurnEnd)
 
 	reqs := model.requests()
 	if len(reqs) == 0 {
@@ -1021,8 +1035,8 @@ func TestNewSessionRetriesExactlyTheConfiguredNumberOfTimes(t *testing.T) {
 // themselves: a test that compares a value against the constant it came from
 // agrees with every value the constant could take.
 func TestPolicyConstants(t *testing.T) {
-	if runner.DefaultCtxSize != 8192 {
-		t.Fatalf("DefaultCtxSize = %d, want 8192", runner.DefaultCtxSize)
+	if runner.DefaultCtxSize != 131072 {
+		t.Fatalf("DefaultCtxSize = %d, want 131072", runner.DefaultCtxSize)
 	}
 	if runner.RetryAttempts != 3 {
 		t.Fatalf("RetryAttempts = %d, want 3", runner.RetryAttempts)

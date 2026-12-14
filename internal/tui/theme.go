@@ -23,8 +23,8 @@ func newGlamour(style ansi.StyleConfig, width int) *glamour.TermRenderer {
 	return r
 }
 
-// cCard is the background for an assistant answer and the plan panel. It now
-// matches cBase so those surfaces sit flat on the canvas - only the gutter bar and
+// cCard is the background for an assistant answer. It now
+// matches cBase so that surface sits flat on the canvas - only the gutter bar and
 // borders set them apart. cCodeBg is the dark well behind code snippets, sitting
 // below cBase for contrast.
 const (

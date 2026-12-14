@@ -122,14 +122,14 @@ func (t *skillTool) runFork(ctx context.Context, s *skill.Skill, body string,
 	skillHooks map[string][]hooks.Matcher) (string, error) {
 	toolNames := normalizeTools(s.AllowedTools)
 	if len(toolNames) == 0 {
-		toolNames = excluding(t.tools.Names(), TodoToolName)
+		toolNames = t.tools.Names()
 	}
 	subReg := t.tools.Subset(excluding(toolNames, SkillToolName))
 
 	const forkSystem = "You are a focused sub-agent. Carry out the following skill instructions " +
 		"to completion using your tools, then report concrete results. Do not ask questions."
 	sub := New(t.client, subReg, t.temp, t.confirm, forkSystem)
-	inheritContextLimit(ctx, sub)
+	inheritLimits(ctx, sub)
 	if r := HooksFrom(ctx); r != nil {
 		sub.SetHooks(r)
 		sub.subagentType = s.Name
@@ -150,7 +150,9 @@ func (t *skillTool) runFork(ctx context.Context, s *skill.Skill, body string,
 	}
 	// Same as a delegated subagent: nothing displays a forked skill's deltas, so
 	// a mid-stream hiccup is worth retrying rather than surfacing.
+	label := labelBudgetStop(&ev, s.Name)
 	answer, err := sub.Run(llm.WithRetryAfterEmit(ctx), body, ev)
+	answer = label(answer)
 	if sink != nil {
 		sink.AgentEnd(answer, err)
 	}

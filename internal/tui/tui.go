@@ -41,7 +41,7 @@ import (
 
 // Catppuccin Mocha palette (https://catppuccin.com/palette). cBase is pinned to
 // the mantle shade (not the lighter #1e1e2e base) so the whole frame reads dark
-// and flat; the chat, markdown prose, input box, and plan panel all share it.
+// and flat; the chat, markdown prose, and input box all share it.
 const (
 	cBase     = hexColor("#181825")
 	cMantle   = hexColor("#181825")
@@ -141,7 +141,7 @@ var (
 type contentMsg string
 
 // assistantStepMsg carries a completed intermediate assistant message: text the
-// loop will continue past (tool calls or an evaluator/Stop-hook push). The UI
+// loop will continue past (tool calls or a Stop-hook push). The UI
 // commits it to the timeline and resets the live preview.
 type assistantStepMsg string
 type reasoningMsg string
@@ -160,7 +160,6 @@ type sessionMetaMsg struct {
 	ctx   int
 	model string
 }
-type todoUpdateMsg []agent.TodoItem
 type toolStartMsg struct {
 	name string
 	args string
@@ -488,11 +487,9 @@ type Model struct {
 	histDraft     string
 	historyWarned bool // a save already failed and was reported once
 
-	blocks        []block          // persisted conversation
-	todos         []agent.TodoItem // model's working plan, shown in the right sidebar
-	todoCollapsed bool             // plan panel collapsed to a single header line
-	curContent    string           // streaming answer this turn (full raw markdown)
-	curReason     string           // streaming reasoning this turn (collapsed behind spinner)
+	blocks     []block // persisted conversation
+	curContent string  // streaming answer this turn (full raw markdown)
+	curReason  string  // streaming reasoning this turn (collapsed behind spinner)
 
 	// Progressive markdown: curContent[:curStableLen] holds complete blocks
 	// already rendered into curStableRender; the rest is the still-streaming
@@ -815,12 +812,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refresh()
 		cmds = append(cmds, m.waitForEvent())
 
-	case todoUpdateMsg:
-		// The plan panel floats over the chat (full-width), so a plan change needs
-		// no relayout - View() composites it from m.todos each frame.
-		m.todos = []agent.TodoItem(msg)
-		cmds = append(cmds, m.waitForEvent())
-
 	case toolStartMsg:
 		m.blocks = append(m.blocks, block{kind: bkToolCall, text: fmt.Sprintf("%s › %s", msg.name, formatArgs(msg.name, msg.args))})
 		m.refresh()
@@ -1061,8 +1052,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// handleMouse routes mouse events: the wheel scrolls the viewport, a click on the
-// plan panel toggles its collapse, and a left-drag selects text in the chat and
+// handleMouse routes mouse events: the wheel scrolls the viewport and a left-drag selects text in the chat and
 // auto-copies it to the clipboard on release.
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
@@ -1084,11 +1074,6 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	// no refresh - Bubble Tea re-renders the View after every event.
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
-		if m.sidebarVisible() && msg.X >= m.width-sidebarWidth && msg.Y < len(m.sidebarLines()) {
-			m.todoCollapsed = !m.todoCollapsed
-			m.selecting, m.selActive = false, false
-			return nil
-		}
 		if p, ok := m.pointAt(msg.X, msg.Y); ok {
 			m.selecting, m.selActive = true, false
 			m.selAnchor, m.selHead = p, p
@@ -1411,11 +1396,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "ctrl+o":
 		m.showToolOutput = !m.showToolOutput
 		m.refresh()
-		return nil, true
-	case "ctrl+t":
-		if len(m.todos) > 0 {
-			m.todoCollapsed = !m.todoCollapsed
-		}
 		return nil, true
 	}
 
@@ -3012,7 +2992,7 @@ func (m Model) localWizardView() string {
 }
 
 // newSession discards the current conversation and starts fresh, as if the
-// agent had just been launched: the chat, plan panel, context gauge, and
+// agent had just been launched: the chat, context gauge, and
 // session identity are all cleared. The current session is persisted first so it
 // stays resumable via /resume. The system prompt is rebuilt from the current
 // on-disk project instructions (when a rebuilder is set), so edits to
@@ -3028,8 +3008,6 @@ func (m *Model) newSession() {
 	m.artIndex = map[string]*artifact{}
 	m.diffScrollX = 0
 	m.diffMaxLen = 0
-	m.todos = nil
-	m.todoCollapsed = false
 	m.ctxTokens = 0
 	m.pendingImages = nil
 	m.pastingImage = false
@@ -3124,17 +3102,7 @@ func (m *Model) finishTurn(msg turnDoneMsg) {
 	m.refresh()
 }
 
-// sidebarWidth is the fixed column width (content + border) of the plan sidebar.
-const sidebarWidth = 34
-
 const maxInputHeight = 4
-
-// sidebarVisible reports whether the plan panel should be shown: a non-empty
-// plan, and a terminal wide enough that the floating panel still leaves a usable
-// chat width on the rows it covers.
-func (m *Model) sidebarVisible() bool {
-	return len(m.todos) > 0 && m.width >= 80
-}
 
 func (m *Model) layout() {
 	statusH := 1
@@ -3956,9 +3924,6 @@ func (m Model) render() string {
 	if m.selActive {
 		chat = m.highlightSelection(chat)
 	}
-	if m.sidebarVisible() {
-		chat = m.overlaySidebar(chat)
-	}
 	parts := []string{chat}
 	if ov := m.overlay(); ov != "" {
 		parts = append(parts, ov)
@@ -3968,77 +3933,6 @@ func (m Model) render() string {
 		statusBarStyle.Width(m.width).Render(m.statusLine()),
 	)
 	return screenStyle.Width(m.width).Height(m.height).Render(strings.Join(parts, "\n"))
-}
-
-// sidebarLines builds the plan panel as a full bordered window: a slice of
-// fixed-width rows (each sidebarWidth cells) framed with a rounded box. The
-// height is the content height - top + title + bottom when collapsed, plus the
-// items when expanded - so the window floats over only as many chat rows as it
-// needs.
-func (m Model) sidebarLines() []string {
-	inner := sidebarWidth - 2 // body width between the two vertical borders
-	textW := inner - 3        // wrap width after a leading pad and the 2-cell glyph
-	border := lipgloss.NewStyle().Foreground(cMauve).Background(cCard)
-	side := border.Render("│")
-	rule := func(l, r string) string { return border.Render(l + strings.Repeat("─", inner) + r) }
-	body := func(s string) string { return side + padLine(s, inner, cCard) + side }
-
-	var done int
-	for _, t := range m.todos {
-		if t.Status == agent.TodoCompleted {
-			done++
-		}
-	}
-	chevron := "▾"
-	if m.todoCollapsed {
-		chevron = "▸"
-	}
-	title := lipgloss.NewStyle().Foreground(cMauve).Bold(true).Background(cCard).
-		Render(fmt.Sprintf(" %s Plan  %d/%d", chevron, done, len(m.todos)))
-	out := []string{rule("╭", "╮"), body(title)}
-	if m.todoCollapsed {
-		return append(out, rule("╰", "╯"))
-	}
-	for _, t := range m.todos {
-		glyph, fg := "○", cSubtext0
-		switch t.Status {
-		case agent.TodoCompleted:
-			glyph, fg = "✓", cOverlay1
-		case agent.TodoInProgress:
-			glyph, fg = "▶", cYellow
-		}
-		st := lipgloss.NewStyle().Foreground(fg).Background(cCard)
-		wrapped := strings.Split(lipgloss.NewStyle().Width(textW).Render(t.Text), "\n")
-		for i, wl := range wrapped {
-			prefix := glyph + " "
-			if i > 0 {
-				prefix = "  "
-			}
-			out = append(out, body(" "+st.Render(prefix+strings.TrimRight(ansiRE.ReplaceAllString(wl, ""), " "))))
-		}
-	}
-	return append(out, rule("╰", "╯"))
-}
-
-// overlaySidebar composites the plan panel over the top-right of the rendered
-// chat: each panel row replaces the rightmost sidebarWidth cells of the matching
-// chat line (ANSI-aware), leaving rows below the panel at full chat width.
-func (m Model) overlaySidebar(chat string) string {
-	side := m.sidebarLines()
-	leftW := m.width - sidebarWidth
-	gap := lipgloss.NewStyle().Background(cBase)
-	lines := strings.Split(chat, "\n")
-	for i, s := range side {
-		if i >= len(lines) {
-			break
-		}
-		left := ansi.Truncate(lines[i], leftW, "")
-		if fill := leftW - ansi.StringWidth(left); fill > 0 {
-			left += gap.Render(strings.Repeat(" ", fill))
-		}
-		lines[i] = left + s
-	}
-	return strings.Join(lines, "\n")
 }
 
 // quotaSegment renders the tightest quota window the provider reported on its
@@ -4130,13 +4024,6 @@ func (m Model) statusLine() string {
 	}
 	if n := len(m.artifacts); n > 0 {
 		line += sep + seg(cPeach, fmt.Sprintf("%d artifact%s · /artifacts", n, plural(n)))
-	}
-	if len(m.todos) > 0 {
-		plan := "plan"
-		if m.todoCollapsed {
-			plan = "plan ▸"
-		}
-		line += sep + seg(cOverlay1, "^T "+plan)
 	}
 	// When scrolled up, show how far and how to follow again.
 	if m.ready && !m.vp.AtBottom() {

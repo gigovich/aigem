@@ -460,7 +460,7 @@ func TestASubagentInheritsTheContextLimitAndOnlyEvicts(t *testing.T) {
 	ctx := WithActivation(context.Background(), agentActivation{parent})
 
 	sub := newCompactAgent(t, &fakeClient{final: validSummary("x")})
-	inheritContextLimit(ctx, sub)
+	inheritLimits(ctx, sub)
 	sub.SetMessages(sample()[1:])
 	before := sub.Messages()
 	sub.maybeCompact(ctx, Events{})
@@ -517,9 +517,62 @@ func TestAReadThatALaterReadCoversIsDropped(t *testing.T) {
 	}
 }
 
+func TestDefaultCompactConfig(t *testing.T) {
+	want := CompactConfig{Auto: true, Summarize: true, EvictAtPct: 75, KeepTurns: 10, KeepTools: 4}
+	if got := DefaultCompactConfig(); got != want {
+		t.Fatalf("DefaultCompactConfig() = %+v, want %+v", got, want)
+	}
+	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 96 * 1024, 128 * 1024, 262144, 524288, 1 << 20} {
+		cfg := want
+		cfg.CtxSize = ctx
+		if evict, summary, fit := evictAt(cfg), summaryAt(ctx), fitAt(ctx); evict >= summary || summary >= fit {
+			t.Errorf("window %d: evict %d, summary %d, fit %d are out of order", ctx, evict, summary, fit)
+		}
+	}
+	if got := evictAt(CompactConfig{CtxSize: 128 * 1024, EvictAtPct: 75}); got != 128*1024*75/100 {
+		t.Errorf("eviction on a 128k window at %d, want 75%%", got)
+	}
+}
+
+func TestASmallWindowEvictsBeforeItSummarizes(t *testing.T) {
+	msgs := []llm.Message{usr("goal")}
+	for i := range 10 {
+		id := fmt.Sprint("l", i)
+		msgs = append(msgs, call(id, "list_dir", fmt.Sprintf(`{"path":"%d"}`, i)),
+			toolRes(id, "list_dir", strings.Repeat("x", 2800)))
+	}
+	ag := newCompactAgent(t, &fakeClient{})
+	ag.SetMessages(msgs)
+	cfg := DefaultCompactConfig()
+	cfg.CtxSize = 16 * 1024
+	ag.SetCompaction(cfg)
+	if used := ag.accurateTokens(context.Background()); used*100/cfg.CtxSize < 66 || used >= summaryAt(cfg.CtxSize) {
+		t.Fatalf("the test needs a context between 66%% and the summary, got %d of %d", used, cfg.CtxSize)
+	}
+	ag.maybeCompact(context.Background(), Events{})
+	if !slices.ContainsFunc(ag.Messages(), func(m llm.Message) bool {
+		return strings.HasPrefix(m.Content, "[output elided")
+	}) {
+		t.Fatal("a 16k window below the summary did not evict")
+	}
+}
+
+func TestTheDefaultToolTailOfFullReadsFitsBelowTheSummary(t *testing.T) {
+	var tail []llm.Message
+	for i := range DefaultCompactConfig().KeepTools {
+		id := fmt.Sprint("r", i)
+		tail = append(tail, call(id, "read_file", `{"path":"a.go"}`), toolRes(id, "read_file", strings.Repeat("x", 40*1024)))
+	}
+	if got, limit := estimateAll(tail), summaryAt(131072); got >= limit {
+		t.Fatalf("%d full reads estimate %d tokens, not below the summary at %d", len(tail)/2, got, limit)
+	}
+}
+
 func TestTheSummaryComesAReserveBelowTheWindowAndTheHardTrimAfterIt(t *testing.T) {
 	for _, ctx := range []int{16 * 1024, 32 * 1024, 64 * 1024, 98304, 128 * 1024, 1 << 20} {
-		evict, summary, fit := ctx*65/100, summaryAt(ctx), fitAt(ctx)
+		cfg := DefaultCompactConfig()
+		cfg.CtxSize = ctx
+		evict, summary, fit := evictAt(cfg), summaryAt(ctx), fitAt(ctx)
 		if evict >= summary || summary >= fit || fit >= ctx {
 			t.Errorf("window %d: evict %d, summary %d, fit %d are out of order", ctx, evict, summary, fit)
 		}
